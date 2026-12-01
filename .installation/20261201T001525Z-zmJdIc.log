@@ -1,0 +1,27 @@
+Ollama Studio · instalación local · ubuntu · x86_64
+Estado anterior:
+  OK     Python 3.10 o posterior          3.14.4
+  OK     Creación de entornos Python     venv, ensurepip y TLS disponibles
+  OK     Descargas HTTPS                  curl 8.18.0 (x86_64-pc-linux-gnu) libcurl/8.18.0 OpenSSL/3.5.5 zlib/1.3.1 brotli/1.2.0 zstd/1.5.7 libidn2/2.3.8 libpsl/0.21.2 libssh2/1.11.1 nghttp2/1.68.0 librtmp/2.3 mit-krb5/1.2
+  OK     Certificados HTTPS               20260816ubuntu0.26.04.2
+  OK     Lectura de PDF                   pdftotext version 26.01.0
+  OK     Información de PDF              pdfinfo version 26.01.0
+  OK     Páginas de PDF para OCR         pdftoppm version 26.01.0
+  FALTA  OCR Tesseract                    No disponible o no ejecutable
+  FALTA  OCR en español                  Idioma no instalado
+  FALTA  OCR en inglés                   Idioma no instalado
+  OK     Git                              git version 2.53.0
+  OK     Comprobación de JavaScript      v26.13.1
+  OK     Comprobación de PHP             PHP 8.5.4 (cli) (built: Nov 19 2026 00:22:49) (NTS)
+  OK     Herramienta de aislamiento       bubblewrap 0.11.1
+  OK     Límites de recursos             prlimit from util-linux 2.41.3
+  OK     Filtro de llamadas del sistema   libseccomp.so.2 disponible
+  FALTA  Compilador GnuCOBOL              No disponible o no ejecutable
+  OK     Compilador C                     gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0
+  OK     Detección del hardware PCI      lspci version 3.14.0
+  OK     Archivos oficiales de Ollama     *** Zstandard CLI (64-bit) v1.5.7, by Yann Collet ***
+  FALTA  Entorno privado .venv            Se debe crear o reparar
+  FALTA  Buscador DDGS en .venv           Falta DDGS 9.16.1 o no se puede importar
+  OK     Motor local Ollama               API o ejecutable local disponible
+Paquetes que requieren instalación o reparación: tesseract-ocr tesseract-ocr-spa tesseract-ocr-eng gnucobol
+No se actualizará el sistema completo ni se instalarán controladores de GPU.

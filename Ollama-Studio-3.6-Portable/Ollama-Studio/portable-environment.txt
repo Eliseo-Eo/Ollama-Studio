@@ -1,0 +1,19 @@
+# Private runtime. Exact resolved versions are recorded after installation.
+# The installer uses conda-forge exclusively and never activates a shell hook.
+python=3.12
+pip
+ca-certificates
+certifi
+reportlab=4
+tzdata
+poppler=26.11
+tesseract=5.5
+git=2
+nodejs=24
+# PHP 8.5 CLI for syntax checks; target project runtime may use another version.
+php=8.5
+zstd=1.5
+# Private test isolation tools. Kernel permission is checked before execution.
+bubblewrap=0.13
+util-linux=2.42
+libseccomp=2.6
