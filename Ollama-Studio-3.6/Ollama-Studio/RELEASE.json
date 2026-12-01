@@ -1,0 +1,747 @@
+{
+  "application": "Ollama Studio",
+  "version": "3.8.1",
+  "root_folder": "Ollama-Studio",
+  "models_included": false,
+  "private_runtime_included": false,
+  "files": [
+    {
+      "path": ".gitignore",
+      "bytes": 548,
+      "sha256": "2889ae9392c692c8f0c31b937c1679d9aa89cec806aedbd8104338abb9b22435",
+      "mode": "0o644"
+    },
+    {
+      "path": "ABRIR_INSTALADOR.sh",
+      "bytes": 2531,
+      "sha256": "7a6549a073041d9afe5e1d3a7b13741167895df7b375510eda9475ef61865109",
+      "mode": "0o755"
+    },
+    {
+      "path": "AGENTS.md",
+      "bytes": 2808,
+      "sha256": "83e0ff40c675ff46a52409acdee253a3c1f786821f8885febb8ba0d260eb55b5",
+      "mode": "0o644"
+    },
+    {
+      "path": "CHANGELOG.md",
+      "bytes": 7489,
+      "sha256": "a17c3a3a762352584e670520a58e758de43c5bd0e587852f07d8e0ed7d7c96c8",
+      "mode": "0o644"
+    },
+    {
+      "path": "CONTRIBUTING.md",
+      "bytes": 2051,
+      "sha256": "2246edb7c30a31b4f9e79e47be575fa43d7bb2582b0e7969e8d820c875e8abaa",
+      "mode": "0o644"
+    },
+    {
+      "path": "DESINSTALACION.md",
+      "bytes": 2724,
+      "sha256": "cfa8b1634e2582fc438780c4cce670f65cf54b127d9626dd1b33510a785d094d",
+      "mode": "0o644"
+    },
+    {
+      "path": "DESINSTALAR.sh",
+      "bytes": 1038,
+      "sha256": "6d6478aead7de779a60b228e83cfe4d6aba1f0acf1a30b250bc1e256e02ba3ae",
+      "mode": "0o755"
+    },
+    {
+      "path": "DETENER.sh",
+      "bytes": 669,
+      "sha256": "ea8ff0092d347be303c6b9d4f2fad54c781b6ce75e5a9812aee8b0d7f0f08112",
+      "mode": "0o755"
+    },
+    {
+      "path": "DIAGNOSTICO.sh",
+      "bytes": 710,
+      "sha256": "9f23e862ad685a1f72cba28ac56c4ba26ddc430fe93dbea52bec573f8327abae",
+      "mode": "0o755"
+    },
+    {
+      "path": "DOCKER-O-PORTABLE.md",
+      "bytes": 4086,
+      "sha256": "6428b9717cdd4acfd5b8ca36ea5a95993b856c22608a64aa1f5bbe81327c9d6c",
+      "mode": "0o644"
+    },
+    {
+      "path": "GITHUB.md",
+      "bytes": 4705,
+      "sha256": "2137114681489c986bea7d9fa013b3bf1b64fc610ce1bf6c1d7d1906e93f1deb",
+      "mode": "0o644"
+    },
+    {
+      "path": "HERRAMIENTAS.md",
+      "bytes": 3327,
+      "sha256": "7c79cb3010a1150f2fa6c4345f7c312719dd62d59fc61facc5cf045fd6741a9a",
+      "mode": "0o644"
+    },
+    {
+      "path": "INICIAR.sh",
+      "bytes": 2547,
+      "sha256": "34817d3d755d7303a3d4ae88b6c2d8d4e9fda7b7c848c29968f2de56af0d02c8",
+      "mode": "0o755"
+    },
+    {
+      "path": "INSTALACION.md",
+      "bytes": 3996,
+      "sha256": "2700467f4ca8af553566d21643c81056861440ff6cf5d44da14c4e3bdf8f3945",
+      "mode": "0o644"
+    },
+    {
+      "path": "INSTALAR.sh",
+      "bytes": 1683,
+      "sha256": "4556b4053e72184e54c38c3ce148469f49b2ee31945898b222676e18ddabebf0",
+      "mode": "0o755"
+    },
+    {
+      "path": "INSTALAR_WEB.sh",
+      "bytes": 172,
+      "sha256": "142e62ab0e4caa16a64517738a1e611b908c25a8bf528c03190526f1de06b2bd",
+      "mode": "0o755"
+    },
+    {
+      "path": "LEEME.md",
+      "bytes": 1094,
+      "sha256": "25e22db87eea103d7114ea9aa85733d96db874ebd0c85f0fdaecd030a529d0fe",
+      "mode": "0o644"
+    },
+    {
+      "path": "MODELOS.md",
+      "bytes": 3583,
+      "sha256": "dbb65f7fb6d2f33213394eff99ce9c021b0542f5ad4bee97cdc474b16fc234c1",
+      "mode": "0o644"
+    },
+    {
+      "path": "MODELOS.sh",
+      "bytes": 170,
+      "sha256": "866cc97d1611e51bd5c56bf44b86f9ac14ec954c136582cfeb30e2d560d02fcc",
+      "mode": "0o755"
+    },
+    {
+      "path": "PORTABLE",
+      "bytes": 181,
+      "sha256": "d28c18b82c1ec6d72f6c31d3ffd3796e1e8c69e0f977406587f9e35f0303909c",
+      "mode": "0o644"
+    },
+    {
+      "path": "README.md",
+      "bytes": 11101,
+      "sha256": "42859c9ef18b7826e90f6bbe3d55d3de78f2aac3213d41871db18c0181bd7c60",
+      "mode": "0o644"
+    },
+    {
+      "path": "VALIDAR.sh",
+      "bytes": 2047,
+      "sha256": "90d7a823f455a935c09f9d1847f7d58058f4030a059de20909d5477cce8eab5c",
+      "mode": "0o755"
+    },
+    {
+      "path": "VERIFICACION.md",
+      "bytes": 16776,
+      "sha256": "48690595c3ccb893c6852e3eaacaeb81081e56e827808d15a7b45acb5d77c443",
+      "mode": "0o644"
+    },
+    {
+      "path": "VERSION",
+      "bytes": 6,
+      "sha256": "8366b0a6a2bd18fbaf821765e4908b8408fbafe3ba962e7d6b32b8b9e0486254",
+      "mode": "0o644"
+    },
+    {
+      "path": "agent_engine.py",
+      "bytes": 110488,
+      "sha256": "5c1c8d9bf3f1ff5cece63882f4486d76520c2662fd2d108c94387f7202eb10e1",
+      "mode": "0o644"
+    },
+    {
+      "path": "applied_research.py",
+      "bytes": 8208,
+      "sha256": "c81cfe1cd0614c159140a5e8004aebd41dabec33c7faf9cf5c2c60d0bde89e25",
+      "mode": "0o644"
+    },
+    {
+      "path": "archive_limits.py",
+      "bytes": 239,
+      "sha256": "7c09b42c2f5e2434d10791d92198e7ef7fceb5f07867e1c92bcf00d6b7e9947c",
+      "mode": "0o644"
+    },
+    {
+      "path": "attachments.py",
+      "bytes": 23880,
+      "sha256": "36c4e65f497fb715b789696851612098b893a6d50329935227c02a35f50ad5fe",
+      "mode": "0o644"
+    },
+    {
+      "path": "cobol_runner.py",
+      "bytes": 26325,
+      "sha256": "96cbbc32e2c16d44397f23e587e40c41172d5de25f8ce67a214e5a7f7fe9abf0",
+      "mode": "0o644"
+    },
+    {
+      "path": "code_review.py",
+      "bytes": 3247,
+      "sha256": "ffd1524a615d866633dc9e897013260f3509663ca6677f5878177294d7639e13",
+      "mode": "0o644"
+    },
+    {
+      "path": "desktop_features.py",
+      "bytes": 26370,
+      "sha256": "c456df8e14aae61e38bf7dcff2c153cf5f2ed727b9cfe1c30d330f884be07478",
+      "mode": "0o644"
+    },
+    {
+      "path": "document_exports.py",
+      "bytes": 47796,
+      "sha256": "0a92767b6afb69995cad5edc8649be0b2a672af57a558f41d7f47ebcb63a6629",
+      "mode": "0o644"
+    },
+    {
+      "path": "hardware_monitor.py",
+      "bytes": 21580,
+      "sha256": "6d73d8e713f2e149cba1c8785ade8cfb576808268a8c66032789fcd9daa47113",
+      "mode": "0o644"
+    },
+    {
+      "path": "model_advisor.py",
+      "bytes": 8535,
+      "sha256": "e3cefd19002737e1ad899cc1f28cec86501ac2b6dbf9f505fda27d5591772260",
+      "mode": "0o644"
+    },
+    {
+      "path": "ocr_tools.py",
+      "bytes": 10644,
+      "sha256": "efe712580bdce8b9f55703dcd99b150cc747e641cbb0584b216433886a2fc96b",
+      "mode": "0o644"
+    },
+    {
+      "path": "ollama_client.py",
+      "bytes": 5630,
+      "sha256": "20cb4322be13809c1c00bb46ff03cea8be2b4aa6e86b785bd30ea19390e747ca",
+      "mode": "0o644"
+    },
+    {
+      "path": "ollama_studio.py",
+      "bytes": 67980,
+      "sha256": "2059f5970e504f2f1365a9934e5838a3f69536d897f19b5b4bc34ef6c2876603",
+      "mode": "0o644"
+    },
+    {
+      "path": "portable-environment.txt",
+      "bytes": 482,
+      "sha256": "56483a8577f03d6a18ba43244b5ccd56a366fbb4c08cbd68371d8dfdc355e8a0",
+      "mode": "0o644"
+    },
+    {
+      "path": "portable_bootstrap.sh",
+      "bytes": 25688,
+      "sha256": "ea0a0e73f46432ca304acd0c4e88ac4b8e29412cf4d97d33ecc3fc051570d02b",
+      "mode": "0o755"
+    },
+    {
+      "path": "portable_catalog.py",
+      "bytes": 8170,
+      "sha256": "bbbc6d9405b032a64243de5b76f9ce705d87cc73b93bb12361320768db742414",
+      "mode": "0o644"
+    },
+    {
+      "path": "portable_fallback.sh",
+      "bytes": 9816,
+      "sha256": "171b742f87f91f04c93cc21bd807b953a4148d9af32eb0d9d388ace18d66fa10",
+      "mode": "0o755"
+    },
+    {
+      "path": "portable_features.py",
+      "bytes": 11521,
+      "sha256": "1963182712138c988b90bb27ee87e3d9db2c834c1b44d75f4b2948cc3341765f",
+      "mode": "0o644"
+    },
+    {
+      "path": "portable_migration.py",
+      "bytes": 14436,
+      "sha256": "64fb56bf777b326db1df6fad9fb1cce8dd68816458093bc69b1df328ca169455",
+      "mode": "0o644"
+    },
+    {
+      "path": "portable_runtime.py",
+      "bytes": 49350,
+      "sha256": "c2553c2c73fb219c0f95a6a2b24805644fb4320fbdcf3b2f3e817c81dfe74936",
+      "mode": "0o644"
+    },
+    {
+      "path": "portable_uninstall.py",
+      "bytes": 10501,
+      "sha256": "373dc05bbf80dfe61d847db6bc1e65635588401dcafa39c092b3db409c6ff74d",
+      "mode": "0o644"
+    },
+    {
+      "path": "process_limits.py",
+      "bytes": 11726,
+      "sha256": "aadda19ff600e10759ee4aa73339c54db9bf11939c14d7880a1fd2b552ad6770",
+      "mode": "0o644"
+    },
+    {
+      "path": "project_operations.py",
+      "bytes": 8113,
+      "sha256": "5d95146e5ba9f75b5ab7256ae264fefc151fec9b2272f73fc480b5d7c87ba406",
+      "mode": "0o644"
+    },
+    {
+      "path": "requirements-web.txt",
+      "bytes": 89,
+      "sha256": "94c7a64d227a17e066cc16e156a488ee2a5a9b44f4a1b243a543256250fcab52",
+      "mode": "0o644"
+    },
+    {
+      "path": "research_engine.py",
+      "bytes": 53014,
+      "sha256": "669ba7f82df49f06721e2146f170f827832e1289842c37b5347134641b1c41e6",
+      "mode": "0o644"
+    },
+    {
+      "path": "research_routing.py",
+      "bytes": 4163,
+      "sha256": "98a1e3d49c5f3e21ba5fc992c4d235792e35e53138a77bd8c9c6d7e90b0c7aab",
+      "mode": "0o644"
+    },
+    {
+      "path": "runtime_setup.py",
+      "bytes": 19008,
+      "sha256": "e1b7248825bc77926f09f5826ae99fc6f87804abc31235865d54ce553106d115",
+      "mode": "0o644"
+    },
+    {
+      "path": "studio_features.py",
+      "bytes": 13079,
+      "sha256": "7ba5be1a4670e656c72add2315edec6e72240efe56795809da01c91c50eba0fa",
+      "mode": "0o644"
+    },
+    {
+      "path": "studio_preferences.py",
+      "bytes": 4616,
+      "sha256": "b6c6ec9e82bfdbb0e5273b898de8ed95ffd60727ce5a6c864af66682da537162",
+      "mode": "0o644"
+    },
+    {
+      "path": "task_helpers.py",
+      "bytes": 8700,
+      "sha256": "093ca09c7d98c9de583c4c8d9d02d5f1dec31c6c82929354261c0fa54d8cdeb3",
+      "mode": "0o644"
+    },
+    {
+      "path": "unicode_pdf.py",
+      "bytes": 9384,
+      "sha256": "7c78c708aa3117419ac7c416ad6d92678510a94171fbea22945b868959438b73",
+      "mode": "0o644"
+    },
+    {
+      "path": "web_search_worker.py",
+      "bytes": 7145,
+      "sha256": "f92b72437b3573850a59c5b891d8288448b5f5a51b001c6ae9fd55c24eb2f488",
+      "mode": "0o644"
+    },
+    {
+      "path": "web_tools.py",
+      "bytes": 44883,
+      "sha256": "7df1bc266aaa983e2792c0c4b3b5f72009ee46684408c5d7ed308e37d345a152",
+      "mode": "0o644"
+    },
+    {
+      "path": "workspace_tools.py",
+      "bytes": 45958,
+      "sha256": "8d45a80fbebef4ef5747a997627cd39da8947f4a1f1e70cd45d71d9db2761ac2",
+      "mode": "0o644"
+    },
+    {
+      "path": ".github/workflows/checks.yml",
+      "bytes": 1279,
+      "sha256": "ae35c2ddf82e939510b7b187a58dd5e93778a17d9f5bbcf4fe97e91f83d227d7",
+      "mode": "0o644"
+    },
+    {
+      "path": "bootstrap/LICENSE-mamba.txt",
+      "bytes": 1483,
+      "sha256": "41fd98a468e39d319911bd94f4e65d6ad6a7ea66559dd5aa4112f138ff9b629a",
+      "mode": "0o644"
+    },
+    {
+      "path": "bootstrap/SOURCES.json",
+      "bytes": 589,
+      "sha256": "4d1587d7a058f3103d679761aefb7e37d7e97c1ceaaee50871d3f0ed6dd1baca",
+      "mode": "0o644"
+    },
+    {
+      "path": "bootstrap/VALIDATED-PACKAGES-linux-64.json",
+      "bytes": 30182,
+      "sha256": "8dcb74b98631323a71a468eac25af0027392d6df0d25742fd68ddf6ec14a6985",
+      "mode": "0o644"
+    },
+    {
+      "path": "bootstrap/micromamba-linux-64",
+      "bytes": 19028608,
+      "sha256": "701f39c06f8e6a670a0e186c8479b9e5c0502a2f0cda6cef65d83bdd2875e8bd",
+      "mode": "0o755"
+    },
+    {
+      "path": "bootstrap/micromamba-linux-aarch64",
+      "bytes": 23067984,
+      "sha256": "3bb56786e21b9b24024f599fe9185b4a59dc3f9f59937a42311ee583adbbb23c",
+      "mode": "0o755"
+    },
+    {
+      "path": "docs/ARQUITECTURA.md",
+      "bytes": 3455,
+      "sha256": "20191b75e42b2b3b2ce3e1f1ae12e034191d0a980befa6338d53f0eb05dcdf07",
+      "mode": "0o644"
+    },
+    {
+      "path": "examples/LEEME.md",
+      "bytes": 2401,
+      "sha256": "e428c127d1f1954be8fe6b1c879a4e5837d141250f344d0df114e7ae23257051",
+      "mode": "0o644"
+    },
+    {
+      "path": "examples/for_cobol.cob",
+      "bytes": 296,
+      "sha256": "c650d263c21b16d67796b87a46b1e7c1933483c548ae06721ad48afdd67a7a5e",
+      "mode": "0o644"
+    },
+    {
+      "path": "tests/test_attachments.py",
+      "bytes": 8851,
+      "sha256": "0f656f4e0a0b122aae0df61ec93ec535fc107d0de1d28f11d7dc65d818cca572",
+      "mode": "0o644"
+    },
+    {
+      "path": "tests/test_client.py",
+      "bytes": 6840,
+      "sha256": "20c906d9bdfb5b5c6b6191bd841094e2dcf0945fd34da96f4d73b1e40eea26df",
+      "mode": "0o644"
+    },
+    {
+      "path": "tests/test_cobol.py",
+      "bytes": 13736,
+      "sha256": "57d4a2b4ed1c629cb9369ae7306064e995d41fb6c4300554d26a0069567ac6ba",
+      "mode": "0o644"
+    },
+    {
+      "path": "tests/test_cobol_portable.py",
+      "bytes": 5003,
+      "sha256": "0227bee0565d742fa5bbde3ca0589bc949098f97b5fb004a26fbce1761e77d6a",
+      "mode": "0o644"
+    },
+    {
+      "path": "tests/test_desktop_features.py",
+      "bytes": 11690,
+      "sha256": "f761e6243332aebff14a6199c88d7f438290bf403c1535fddc8031a60c81057b",
+      "mode": "0o644"
+    },
+    {
+      "path": "tests/test_document_exports.py",
+      "bytes": 13827,
+      "sha256": "b11035c06bdf6b8522a64b08ba4e149333642a8a687164356e3eae7a1ad0dc53",
+      "mode": "0o644"
+    },
+    {
+      "path": "tests/test_document_integrity36.py",
+      "bytes": 10261,
+      "sha256": "643a81384a69b62415c5848e9129802cca6c97daed90e0278f7748bd5c756540",
+      "mode": "0o644"
+    },
+    {
+      "path": "tests/test_engine.py",
+      "bytes": 24893,
+      "sha256": "e0fb0bee339926dc2214f7df45f2286c4ba542f84a174b35ed08348364d2c127",
+      "mode": "0o644"
+    },
+    {
+      "path": "tests/test_engine_36.py",
+      "bytes": 10540,
+      "sha256": "83de1616a783500162a84bdcceac34dda4c0dade403d9e99cb9debe63388f8d8",
+      "mode": "0o644"
+    },
+    {
+      "path": "tests/test_engine_cobol.py",
+      "bytes": 5460,
+      "sha256": "9bfb95d44334838a21690899046ff96f15950cd1ebffe2fe387cca749188d026",
+      "mode": "0o644"
+    },
+    {
+      "path": "tests/test_engine_no_progress.py",
+      "bytes": 13925,
+      "sha256": "418921259e66d4aa317a7aa63191c8c223d7f1152069988a1aecf1969511ee66",
+      "mode": "0o644"
+    },
+    {
+      "path": "tests/test_engine_reading.py",
+      "bytes": 20011,
+      "sha256": "bac8a3852d961d48c8351aa0ce25408b8dc9bcea751bb5be0c6d67d849812906",
+      "mode": "0o644"
+    },
+    {
+      "path": "tests/test_engine_web.py",
+      "bytes": 11453,
+      "sha256": "bb90e928ad34d595b0c2440bd1e6266e4c5ebe5bf8bd48dfff5fc004b3671032",
+      "mode": "0o644"
+    },
+    {
+      "path": "tests/test_hardware.py",
+      "bytes": 24902,
+      "sha256": "c2981250017ecaa38646ffeef05e6a07ae536420e488957f78c8857e1c067a64",
+      "mode": "0o644"
+    },
+    {
+      "path": "tests/test_http.py",
+      "bytes": 12932,
+      "sha256": "a64db6881d8b56551c109d19d7393ad51bfa64427daab1327be499e29107be34",
+      "mode": "0o644"
+    },
+    {
+      "path": "tests/test_ocr.py",
+      "bytes": 10547,
+      "sha256": "46dd2746527a80076169b6fa90af68b9784d565e23c12a71562d1671f63cc9f6",
+      "mode": "0o644"
+    },
+    {
+      "path": "tests/test_packaging36.py",
+      "bytes": 4917,
+      "sha256": "ce1c05813e6865461e23a80355b179ca8e2d598368b2bfa89702d623dac4e433",
+      "mode": "0o644"
+    },
+    {
+      "path": "tests/test_portable_app.py",
+      "bytes": 3047,
+      "sha256": "d461812589838aadfc3c992bb93c6ceb2a1bf80e87527fe4fd2b42b5a0f8c2e1",
+      "mode": "0o644"
+    },
+    {
+      "path": "tests/test_portable_bootstrap.py",
+      "bytes": 20268,
+      "sha256": "5887e59b631a055ff089048b133fa130bc7b99f9f0692967a87d3ca6d9920dac",
+      "mode": "0o644"
+    },
+    {
+      "path": "tests/test_portable_catalog.py",
+      "bytes": 4284,
+      "sha256": "bc7ba966259b9fbfde8dcf6f0cf57557828874089c36f2e602afe0c1dd7cca8f",
+      "mode": "0o644"
+    },
+    {
+      "path": "tests/test_portable_downloads.py",
+      "bytes": 10021,
+      "sha256": "3461bdb0f8649ae4ea01157f5e547c99c05bd7c09fb8d14f0a6cd96b8bc99d4e",
+      "mode": "0o644"
+    },
+    {
+      "path": "tests/test_portable_lifecycle36.py",
+      "bytes": 13902,
+      "sha256": "9e92523a7046699f0db0432298019950c51b9435ed5733804f2d8c8198b1c4f1",
+      "mode": "0o644"
+    },
+    {
+      "path": "tests/test_portable_migration.py",
+      "bytes": 10589,
+      "sha256": "3f760840a7d11f7e4186f5bc84c7250c6c21d61d7b31ba6ef60e0776a76b9c91",
+      "mode": "0o644"
+    },
+    {
+      "path": "tests/test_portable_runtime.py",
+      "bytes": 20078,
+      "sha256": "2b492a3437d49708e988cef694d52fc5213deb4cf0846e1a23c3e51aa2a762de",
+      "mode": "0o644"
+    },
+    {
+      "path": "tests/test_preferences36.py",
+      "bytes": 3841,
+      "sha256": "24b83d04ffe954d9d3168204d56f616983f87001025e5d5c66b359eab8e44782",
+      "mode": "0o644"
+    },
+    {
+      "path": "tests/test_pro_features.py",
+      "bytes": 14135,
+      "sha256": "246732d169bd62401d1dfdbeef233ce5a8580c309ab6bd2ffd09860886d4cbb2",
+      "mode": "0o644"
+    },
+    {
+      "path": "tests/test_process_limits36.py",
+      "bytes": 3343,
+      "sha256": "e4e00ce601552704a15e2a6d363a8885b06411b33c787a6f82733a597d366d3e",
+      "mode": "0o644"
+    },
+    {
+      "path": "tests/test_process_supervision36.py",
+      "bytes": 6023,
+      "sha256": "f7978490e908cb81459383a968dfc83b4d0296e8111ec6a5741374da7c84fa44",
+      "mode": "0o644"
+    },
+    {
+      "path": "tests/test_projects380.py",
+      "bytes": 7541,
+      "sha256": "cee0faecb51a0dfbe7597092f9a654937f0ce8643b249f49df18e63ba230bbd0",
+      "mode": "0o644"
+    },
+    {
+      "path": "tests/test_read_ranges.py",
+      "bytes": 1496,
+      "sha256": "c8be717d087ecfa3c0080cf552519b6eac55baac5896df01772bbcb6b64021d8",
+      "mode": "0o644"
+    },
+    {
+      "path": "tests/test_research.py",
+      "bytes": 26795,
+      "sha256": "abe968bcb875996577582665f0a0fff5f71ccbbf5aaebd2a93c82c4bc76577f4",
+      "mode": "0o644"
+    },
+    {
+      "path": "tests/test_research_36.py",
+      "bytes": 6649,
+      "sha256": "aab4fddddb8ddbfc9cc7d274888a25e1722bb76499fc9cb5c0fbb80cc0531942",
+      "mode": "0o644"
+    },
+    {
+      "path": "tests/test_research_http.py",
+      "bytes": 10208,
+      "sha256": "dd9d3c7f8adabf9491a110aedd7d5f7b790349ee78e9c2e5664fbbca170f3d25",
+      "mode": "0o644"
+    },
+    {
+      "path": "tests/test_runtime_setup.py",
+      "bytes": 9036,
+      "sha256": "ff0715b25728a15fc9a1a5e1fbb5e49ac054ffffda566b94ca2372d6259b3181",
+      "mode": "0o644"
+    },
+    {
+      "path": "tests/test_setup_server.py",
+      "bytes": 3006,
+      "sha256": "609516d998c1a625229843ebe8822cb503f76f1bca44bb2976cdde680c7adcca",
+      "mode": "0o644"
+    },
+    {
+      "path": "tests/test_task_helpers381.py",
+      "bytes": 4313,
+      "sha256": "7e237332f47404d341d682e65d5c398b8d85244f44bead80efca2e2d5321299f",
+      "mode": "0o644"
+    },
+    {
+      "path": "tests/test_web_tools.py",
+      "bytes": 35053,
+      "sha256": "4a55cf9e18b6a380cf3ea8f7995c00d28dbf02953c4bcaaf93b6e8c616dad0c2",
+      "mode": "0o644"
+    },
+    {
+      "path": "tests/test_workspace.py",
+      "bytes": 11096,
+      "sha256": "972439b1b6b179c354c073e89fdf2ef3c2c93af148e1bfde1407c46b6a86946a",
+      "mode": "0o644"
+    },
+    {
+      "path": "tools/package_release.py",
+      "bytes": 5964,
+      "sha256": "be7538d16eacbfc1d586e89152f5516755d76b432028ce3f8c2f2ab7a7d86f85",
+      "mode": "0o644"
+    },
+    {
+      "path": "tools/qa_browser.py",
+      "bytes": 5687,
+      "sha256": "2df9aec59bd825871ba7ab826f94c378e21dc1ef766ef2f2b2e587a7361641a3",
+      "mode": "0o644"
+    },
+    {
+      "path": "tools/setup_server.py",
+      "bytes": 18830,
+      "sha256": "bec0c395547af94b39511ea23a4aab81fb131ad54135422fc755f34b4733a79b",
+      "mode": "0o644"
+    },
+    {
+      "path": "tools/setup_target.py",
+      "bytes": 9395,
+      "sha256": "4cd4afb6a67ef45f2f12a9855662f4d4687605339131310eef013b08ee3285d0",
+      "mode": "0o644"
+    },
+    {
+      "path": "vendor/fonts/DejaVuSans-Bold.ttf",
+      "bytes": 708920,
+      "sha256": "a4c5bc453ca281d90ea079e596da7ae0dfeb5777497c29ec254e76d97ff6f890",
+      "mode": "0o644"
+    },
+    {
+      "path": "vendor/fonts/DejaVuSans-Oblique.ttf",
+      "bytes": 637648,
+      "sha256": "e2f09289f4276309a36b9a93e5a0ac64957ef3eb7158151b243d41f667151ee4",
+      "mode": "0o644"
+    },
+    {
+      "path": "vendor/fonts/DejaVuSans.ttf",
+      "bytes": 759720,
+      "sha256": "57f73e11f51999432bf7ab22ce55b6f945d5eca1bf824404cfa9ec2e3718c84e",
+      "mode": "0o644"
+    },
+    {
+      "path": "vendor/fonts/DejaVuSansMono.ttf",
+      "bytes": 343140,
+      "sha256": "54bf827eb99404e8f430c330ad30f063334f637eba0109b6a18d4f566a8e9dd8",
+      "mode": "0o644"
+    },
+    {
+      "path": "vendor/fonts/LICENSE-DejaVu.txt",
+      "bytes": 3859,
+      "sha256": "63d3ba759d12804c5b31a9d5940d855c1820d1f5999e6b0872eb1c7ff045fbc9",
+      "mode": "0o644"
+    },
+    {
+      "path": "vendor/fonts/LICENSE-Noto.txt",
+      "bytes": 5208,
+      "sha256": "075f91382875da1c4b491f1facf2586f55448705133264d98ce15cab6211b125",
+      "mode": "0o644"
+    },
+    {
+      "path": "vendor/fonts/NotoSansSymbols2-Regular.ttf",
+      "bytes": 656852,
+      "sha256": "876598db5f1e3bef2bc77c4d94c5b0d5d2c1620be4878a06f18fb5434e331688",
+      "mode": "0o644"
+    },
+    {
+      "path": "vendor/fonts/SOURCES.json",
+      "bytes": 1310,
+      "sha256": "aa0c858e2ba57023f07e2c41ecfdf689c57dd4e9bfdd8e9a3b1330530d4eebde",
+      "mode": "0o644"
+    },
+    {
+      "path": "web/app.js",
+      "bytes": 149189,
+      "sha256": "b8e5108489d01e75b998dc1938ac722d0cc6d27880414b8cdb2d1b308aa6cc5f",
+      "mode": "0o644"
+    },
+    {
+      "path": "web/index.html",
+      "bytes": 39605,
+      "sha256": "a79becccff7155483e71630397a1e4bc3c9e6a58fa7b195a3e38887cfd1b9615",
+      "mode": "0o644"
+    },
+    {
+      "path": "web/setup.css",
+      "bytes": 1712,
+      "sha256": "8d00e963b60e0c98994a36c809710ce0130eb2976a523c0c0480e7d336b4bfa8",
+      "mode": "0o644"
+    },
+    {
+      "path": "web/setup.html",
+      "bytes": 4212,
+      "sha256": "4cba8696ba12b12a5c3ee09a2436435490313c62c540156dfe2c8f40215294d6",
+      "mode": "0o644"
+    },
+    {
+      "path": "web/setup.js",
+      "bytes": 11107,
+      "sha256": "7de31a7f465f4887c39b2d9299e5df2c9fa1178791d6918386c72215846d7c0c",
+      "mode": "0o644"
+    },
+    {
+      "path": "web/styles.css",
+      "bytes": 78600,
+      "sha256": "988d62262e203fc8458745f5daa5e005e3f89613b604e58b0fe256b36da9e015",
+      "mode": "0o644"
+    }
+  ]
+}

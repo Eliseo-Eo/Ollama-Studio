@@ -1,0 +1,4 @@
+Ollama Studio 3.8.1
+App-owned runtime, dependencies, models, cache, state and logs live in .portable/.
+User-created default projects live in projects/.
+Start using bash INICIAR.sh.
