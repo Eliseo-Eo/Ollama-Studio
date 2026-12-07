@@ -10,6 +10,7 @@ permissions:
 jobs:
   ubuntu:
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-22.04, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
@@ -21,26 +22,14 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 22
-      - name: Herramientas de comprobación
+      - name: Empaquetar e instalar el perfil completo de ensayo
         run: |
-          sudo apt-get update
-          sudo apt-get install -y python3 python3-pil python3-reportlab poppler-utils tesseract-ocr tesseract-ocr-spa tesseract-ocr-eng fonts-dejavu-core gnucobol gcc bubblewrap util-linux libseccomp2
-      - name: Pruebas locales
-        run: /usr/bin/python3 -m unittest discover -s tests -v
-      - name: Sintaxis de interfaz e iniciadores
+          python3 -B tools/package_release.py --output "$RUNNER_TEMP/Ollama-Studio-CI.zip"
+          unzip -q "$RUNNER_TEMP/Ollama-Studio-CI.zip" -d "$RUNNER_TEMP/distribucion"
+          cd "$RUNNER_TEMP/distribucion/Ollama-Studio"
+          bash INSTALAR.sh --destino "$RUNNER_TEMP" --sin-motor --ocr --developer-tools
+      - name: Regresión con el entorno privado
         run: |
-          find web -name "*.js" -type f -print0 | xargs -0 -r -n 1 node --check
-          find . -name "*.sh" -type f -print0 | xargs -0 -r -n 1 bash -n
-      - name: Coherencia de versión
-        run: |
-          /usr/bin/python3 - <<'PY'
-          import re
-          from pathlib import Path
-          from ollama_studio import VERSION
-          assert re.fullmatch(r'\d+\.\d+\.\d+', VERSION)
-          assert VERSION == Path('VERSION').read_text().strip()
-          print('Versión:', VERSION)
-          PY
+          cd "$RUNNER_TEMP/Ollama-Studio"
+          .portable/env/bin/python --version
+          bash VALIDAR.sh
