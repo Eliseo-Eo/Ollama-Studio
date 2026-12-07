@@ -229,14 +229,14 @@
     },
     {
       "path": "generation_metrics.py",
-      "bytes": 3647,
-      "sha256": "f34175d8f42a113eeb512a76d4ea570ea5315c9760073dae87a8c5365e3eb520",
+      "bytes": 3877,
+      "sha256": "e46901a2f184815ffc80350200faa9c50fd64d14c337bc63f70585551d228e0e",
       "mode": "0o644"
     },
     {
       "path": "hardware_monitor.py",
-      "bytes": 30497,
-      "sha256": "e06adcdb8b8a66d8850429d6ab150aefe09194f54ad9efb242456a30a40b64a0",
+      "bytes": 31051,
+      "sha256": "b9102dc82538a87bd95dc8603b7e1e304111f22800d1c3cb805ff1605aab86c2",
       "mode": "0o644"
     },
     {
@@ -277,14 +277,14 @@
     },
     {
       "path": "ollama_studio.py",
-      "bytes": 78283,
-      "sha256": "aad6ac60406600aa5251a7804441cf4f8a77e3fa3c11e7aa3362e2d6f2fc8eb0",
+      "bytes": 78616,
+      "sha256": "f2f9d227577c0eb813649b6f5ea33ff415bf83dc1949795764a48e68c9de6ac5",
       "mode": "0o644"
     },
     {
       "path": "performance_sampling.py",
-      "bytes": 4170,
-      "sha256": "9df3cc8e19b8fb0d35b10d59d3a56ff7c1e1641dfab7298bfe90a1a91963d594",
+      "bytes": 4626,
+      "sha256": "4b5845d73fe020b3a44db6077c3f8cbb5617f26cc06dcfbe146b8717b9712a7a",
       "mode": "0o644"
     },
     {
@@ -559,8 +559,8 @@
     },
     {
       "path": "docs/HARDWARE_390.md",
-      "bytes": 2176,
-      "sha256": "a1861008c38504511e78118f21bdef81b734189c0f3595f2f99ce4719bd5b443",
+      "bytes": 2427,
+      "sha256": "98d62e7c4ae0b02c2dfc20406295d714cfbfe0fd1a53ce69e7bf3be8a4598540",
       "mode": "0o644"
     },
     {
@@ -619,8 +619,8 @@
     },
     {
       "path": "tests/test_compute390.py",
-      "bytes": 15262,
-      "sha256": "3752efbace4cb3dab66435217bf1dcb20d96ca8b4e7cc81ad8a952bdbf51cb0c",
+      "bytes": 16552,
+      "sha256": "cdb9fa532be7dc0f5de48cc09b48ef37ca7602e060280b642f1a9e49d1df99c7",
       "mode": "0o644"
     },
     {
@@ -1027,20 +1027,20 @@
     },
     {
       "path": "web/app.js",
-      "bytes": 163924,
-      "sha256": "ae931e0c13828aa5bf411c19da3214f3ba89ca84e009fe7f6c2c413992db06bb",
+      "bytes": 167630,
+      "sha256": "ebbc714e3322d11b9b3b22ce0da86727446fa807137f3a9530ac7849bf8c6fb5",
       "mode": "0o644"
     },
     {
       "path": "web/compute.js",
-      "bytes": 23772,
-      "sha256": "8a8061d3d74f860ae75a69f97e99c335fcb95a8b34c51920b73436b012f4f758",
+      "bytes": 23995,
+      "sha256": "cb9b2c4575570bf9b70f9163747904758d4d348e17d891f3befd6b29214123e2",
       "mode": "0o644"
     },
     {
       "path": "web/index.html",
-      "bytes": 48720,
-      "sha256": "0109da908f06624358704bf3b548011f8bfbc76e8f81ee0535db7ba7728bd6ba",
+      "bytes": 49012,
+      "sha256": "84ca284da7851037f0f75c7f17fb5aadb24ffd20c667ed3a166839e11b5b2c6c",
       "mode": "0o644"
     },
     {

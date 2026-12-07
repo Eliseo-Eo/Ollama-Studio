@@ -17,7 +17,9 @@ class ResourceWindow:
         self.ram_available = None
         self.gpus = {}
         self.disks = {}
-        self.engine = app.compute.engine().get('profile')
+        engine = app.compute.engine()
+        self.engine = engine.get('profile')
+        self.engine_version = engine.get('version')
 
     def __enter__(self):
         if self.app.compute.paths is not None:
@@ -64,13 +66,21 @@ class ResourceWindow:
                 reading = self.gpus.setdefault(key, {'id': key, 'name': card['name'], 'vram_peak_mib': None,
                                                       'temperature_peak_c': None, 'power_peak_w': None,
                                                       'pcie_generation_peak': None, 'pcie_width_peak': None,
-                                                      'runner_observed': False})
+                                                      'runner_observed': False, 'attribution_read': False})
                 reading['vram_peak_mib'] = self.maximum(reading['vram_peak_mib'], attributed.get('own_vram_mib'))
                 reading['temperature_peak_c'] = self.maximum(reading['temperature_peak_c'], card.get('temp'))
                 reading['power_peak_w'] = self.maximum(reading['power_peak_w'], card.get('watts'))
                 reading['pcie_generation_peak'] = self.maximum(reading['pcie_generation_peak'], card.get('pcie_generation'))
                 reading['pcie_width_peak'] = self.maximum(reading['pcie_width_peak'], card.get('pcie_width'))
                 reading['runner_observed'] |= bool(attributed.get('processes'))
+                reading['attribution_read'] |= bool(attributed)
+
+    def finish(self):
+        if self.app.compute.paths is not None:
+            try:
+                self.record(self.app.hardware.active_processes())
+            except (OSError, ValueError, RuntimeError):
+                pass
 
     def __exit__(self, *_):
         self.stop.set()
@@ -79,7 +89,8 @@ class ResourceWindow:
 
     def summary(self):
         with self.lock:
-            return {'compute': self.engine, 'resource_samples': self.samples, 'ollama_pss_peak_bytes': self.pss,
+            return {'compute': self.engine, 'engine_version': self.engine_version, 'resource_samples': self.samples,
+                    'ollama_pss_peak_bytes': self.pss,
                     'ollama_rss_max_process_bytes': self.rss, 'system_ram_available_min_bytes': self.ram_available,
                     'gpu_observed': [dict(row) for row in self.gpus.values()],
                     'volume_read_peaks_bytes_s': dict(self.disks)}

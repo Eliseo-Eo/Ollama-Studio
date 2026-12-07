@@ -551,6 +551,16 @@ class HardwareMonitor:
         message = 'No se identificó una GPU mediante nvidia-smi, DRM o PCI; las métricas no están disponibles.'
         return [], message + (' ' + nvidia_error if nvidia_error else '')
 
+    def active_processes(self):
+        """Actualiza la atribución sin repetir consultas de sensores y discos."""
+        with self._lock:
+            inventory = (self._cached or {}).get('gpus', [])
+            gpus = [{key: card[key] for key in ('id', 'name', 'uuid', 'source') if key in card}
+                    for card in inventory]
+            ownership = self.ownership() if self.ownership else None
+            processes = self._attribute(gpus, ownership)
+            return {'gpus': gpus, 'processes': processes, 'sampled_at': self._clock()}
+
     def sample(self, interval=None):
         cache = self.cache_seconds if interval is None else max(1, min(5, interval))
         with self._lock:

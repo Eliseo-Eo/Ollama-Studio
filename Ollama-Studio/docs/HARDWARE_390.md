@@ -10,4 +10,6 @@ El reparto experimental usa `OLLAMA_SCHED_SPREAD` de Ollama y está disponible a
 
 En Recursos puedes elegir 1, 3 o 5 segundos, o pausar las consultas. Las gráficas conservan hasta 60 lecturas por pestaña. En la memoria por proceso, PSS prorratea páginas compartidas y RSS incluye las páginas compartidas completas. Los contadores de discos muestran actividad observada sobre intervalos entre muestras.
 
+Al terminar una respuesta, una lectura adicional de procesos comprueba el runner mientras siga vivo. Reutiliza el inventario de tarjetas y deja intacta la frecuencia de consulta de sensores. Un pico de RAM o VRAM sólo cubre las muestras observadas.
+
 Desde una instalación registrada puedes ejecutar `python3 -B tools/diagnostico_hardware.py`. Guarda JSON y CSV en `.portable/data/benchmarks/diagnostico/` con alias de dispositivos y datos del equipo, sin rutas personales ni variables de entorno.

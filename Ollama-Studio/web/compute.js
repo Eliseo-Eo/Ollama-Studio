@@ -105,7 +105,7 @@ window.ComputeStudio = (() => {
         : attribution ? 'Sin runner propio en esta muestra' : 'Atribución no disponible';
       const permission = Array.isArray(visible) ? (visible.includes(id) ? 'Permitida por el motor' : 'Excluida por el perfil') : 'Visibilidad pendiente de observación';
       const backend = allowed.includes(id) ? 'Seleccionable por CUDA' : gpu.selectable ? 'Restringida por el entorno' : 'Selección no disponible para este dispositivo';
-      card.capacity.textContent = `${vram(gpu.free)} libres de ${vram(gpu.total)} · Utilización global ${amount(gpu.util, '%')}`;
+      card.capacity.textContent = `${vram(gpu.used)} en uso · ${vram(gpu.free)} libres de ${vram(gpu.total)} · Utilización global ${amount(gpu.util, '%')}`;
       card.progress.hidden = !real(gpu.util);
       if (real(gpu.util)) card.progress.value = gpu.util;
       card.progress.setAttribute('aria-label', `Utilización global de ${card.name.textContent}`);
@@ -114,6 +114,7 @@ window.ComputeStudio = (() => {
       const sensor = `${amount(gpu.temp,' °C')} · ${amount(gpu.watts,' W')} · Núcleo ${amount(gpu.core_mhz,' MHz',0)} · Memoria ${amount(gpu.memory_mhz,' MHz',0)} · Ventilador ${amount(gpu.fan_percent,'%')}`;
       card.extra.replaceChildren(small(pcie), small(sensor), small(`Controlador ${gpu.driver_version || gpu.driver || 'sin lectura'}`));
       if (gpu.pci_topology?.length) card.extra.append(small(gpu.pci_topology.join(' → ')));
+      if (real(gpu.numa_node) && gpu.numa_node >= 0) card.extra.append(small(`Nodo NUMA ${gpu.numa_node}`));
       if (attribution) card.extra.append(small(`${attribution.other_compute_processes} procesos de cómputo de otros programas. Actividad de cómputo por PID sin lectura.`));
     }
     for (const [id, card] of cardViews) {
@@ -154,7 +155,7 @@ window.ComputeStudio = (() => {
     }
     if (sample.processes?.length) {
       article('Procesos propios · bytes observados', sample.processes.slice(0,12).map(process =>
-        `${process.role} PID ${process.pid} · PSS ${bytes(process.pss)} · RSS ${bytes(process.rss)} · compartida ${bytes(process.shared_rss)}`));
+        `${process.role} PID ${process.pid} · PSS ${bytes(process.pss)} · RSS ${bytes(process.rss)} · compartida ${bytes(process.shared_rss)} · Disco leído ${bytes(process.read_bytes)} · escrito ${bytes(process.write_bytes)}`));
     }
     return result;
   }

@@ -696,7 +696,9 @@ class App(DesktopFeatures, StudioFeatures):
             public_plan = None if research or mode != 'agent' else research_spec(
                 prompt, web=web_enabled, local_sources=bool(selected_files or attachments))
             request = {'model': model, 'mode': mode, 'prompt': prompt, 'attachments': current_attachments, 'options': options, 'allow_tests': allow_tests, 'selected_files': selected_files, 'history_omitted': history_omitted, 'web': self.web_config(web_enabled), 'research': research}
+            configured_context = options['num_ctx']
             def worker():
+                started = time.monotonic()
                 workspace = None
                 digest = None
                 measured_client = GenerationMetrics(self.client)
@@ -803,18 +805,21 @@ class App(DesktopFeatures, StudioFeatures):
                 result.setdefault('evidence', {})['web_enabled'] = web_enabled
                 result['job_id'] = job_id
                 result['created_at'] = time.time()
-                effective_context = None
+                loaded = {}
                 if self.compute.paths is not None and measured_client.calls:
                     try:
                         active = self.client.json('/api/ps', timeout=2).get('models', [])
-                        effective_context = next((m.get('context_length') for m in active
-                                                  if m.get('digest') == digest and digest), None)
+                        loaded = next((m for m in active if digest and m.get('digest') == digest), {})
                     except (OSError, OllamaError, ValueError):
                         pass
+                    tracked.finish()
                 result.setdefault('metrics', {}).update({
                     **job.timing(), **job.stage_timing(), **measured_client.snapshot(), **tracked.summary(),
-                    'model': job.model, 'model_digest': digest, 'context_limit': options['num_ctx'],
-                    'effective_context': effective_context, 'completion': result.get('status')})
+                    'admission_ms': round((started - job.started_monotonic)*1000, 1),
+                    'backend_worker_ms': round((time.monotonic() - started)*1000, 1),
+                    'model': job.model, 'model_digest': digest, 'configured_context': configured_context,
+                    'context_limit': options['num_ctx'], 'effective_context': loaded.get('context_length'),
+                    'model_reported_vram_bytes': loaded.get('size_vram'), 'completion': result.get('status')})
                 action_events = [e for e in job.events if e.get('type') == 'action']
                 finished = {'id': uuid.uuid4().hex, 'role': 'assistant', 'content': result.get('text', ''), 'actions': action_events, 'result': result, 'model': job.model, 'mode': mode, 'job_id': job_id, 'created_at': result['created_at']}
                 with self.lock:

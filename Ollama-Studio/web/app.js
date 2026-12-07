@@ -586,18 +586,44 @@
     };
     const input=Object.hasOwn(metrics,'model_total_input_tokens')?metrics.model_total_input_tokens:metrics.total_input_tokens;
     const output=Object.hasOwn(metrics,'model_total_output_tokens')?metrics.model_total_output_tokens:metrics.total_output_tokens;
+    const compute=metrics.compute?.selection;
+    const names={auto:'Automático',cpu:'Solo CPU',cuda:'NVIDIA por UUID',all:'Todas las NVIDIA'};
+    const profile=compute?[names[compute.mode],...(compute.devices||[]).map(id=>id.slice(-8))].filter(Boolean).join(' · '):null;
+    const cards=Array.isArray(metrics.gpu_observed)?metrics.gpu_observed:[];
+    const observed=cards.filter(card=>card.runner_observed);
+    const gpuName=card=>[card.name,card.id?.slice(-8)].filter(Boolean).join(' · ');
+    const vram=observed.filter(card=>measured(card.vram_peak_mib)!==null)
+      .map(card=>[gpuName(card),bytes(card.vram_peak_mib*1024**2)].join(' · '));
+    const completion={responded:'Respondida',verified:'Verificada',completed:'Completada',incomplete:'Incompleta',cancelled:'Cancelada',error:'Error'};
     add('Modelo',metrics.model||view.modelLabel.textContent||noMetric);
     add('Digest del modelo',metrics.model_digest||noMetric);
-    add('Contexto configurado',metricCount(metrics.context_limit));
+    add('Motor Ollama',metrics.engine_version||noMetric);
+    add('Perfil de cómputo',profile||noMetric);
+    add('GPU con runner observado',observed.length?observed.map(gpuName).join(' / '):cards.some(card=>card.attribution_read)?'Sin runner propio observado':noMetric);
+    add('Pico de VRAM por GPU durante la muestra',vram.join(' / ')||noMetric);
+    add('VRAM del modelo informada por Ollama',measured(metrics.model_reported_vram_bytes)===null?noMetric:bytes(metrics.model_reported_vram_bytes));
+    add('Pico de RAM de Ollama y sus procesos (PSS)',measured(metrics.ollama_pss_peak_bytes)===null?noMetric:bytes(metrics.ollama_pss_peak_bytes));
+    add('Contexto configurado',metricCount(metrics.configured_context??metrics.context_limit));
+    add('Contexto efectivo informado por Ollama',metricCount(metrics.effective_context));
     add('Tokens de entrada registrados',metricCount(input));
+    add('Tokens de entrada en caché',metricCount(metrics.model_cached_input_tokens));
     add('Tokens de salida registrados',metricCount(output));
     add('Total de tokens registrados',measured(input)===null||measured(output)===null?noMetric:count(input+output));
-    add('Velocidad del modelo',tokenSpeed(generationRate));
+    add('Velocidad de generación',tokenSpeed(generationRate));
+    add('Velocidad de procesamiento de entrada',tokenSpeed(metrics.model_prompt_tokens_per_second));
     add('Primer evento de salida del servidor',metricTime(metrics.first_output_ms));
     add('Primer fragmento de razonamiento del servidor',metricTime(metrics.first_thinking_ms));
     add('Primer fragmento de texto del servidor',metricTime(metrics.first_text_ms));
     add('Primer texto añadido en este navegador',metricTime(view.firstTextBrowser));
+    add('Admisión e inicio del trabajador',metricTime(metrics.admission_ms));
+    add('Tiempo acumulado informado por el motor',metricTime(metrics.model_engine_ms));
+    add('Duración de las solicitudes al motor',metricTime(metrics.model_transport_ms));
+    add('Procesamiento del backend',metricTime(metrics.backend_worker_ms));
+    for(const [label,field] of [['Herramientas','tool_observed_ms'],['Investigación','research_observed_ms'],['Verificación','verification_observed_ms']]){
+      if(measured(metrics[field])!==null)add(label,metricTime(metrics[field]));
+    }
     add('Tiempo total de la tarea',measured(metrics.elapsed_seconds)===null?noMetric:metricTime(metrics.elapsed_seconds*1000));
+    add('Estado final',completion[metrics.completion]||noMetric);
     root.replaceChildren(summary,definitions);
     if (!durations.length) return;
     const title=document.createElement('strong');title.textContent='Llamadas al modelo';
@@ -767,14 +793,15 @@
   }
   function updateThinkingOptions(info={}) {
     const previous=state.options.think||'off';const select=$('thinking');select.replaceChildren();
+    const caps=info.capabilities||[];
     select.add(new Option('Directo · sin razonamiento adicional','off'));
     select.add(new Option('Automático según el modelo','auto'));
-    select.add(new Option('Activado','on'));
+    if(caps.includes('thinking'))select.add(new Option('Activado','on'));
     let levels=info.thinking_levels||info.thinking?.levels||info.thinking?.supported||info.thinking?.values||[];
     if(!Array.isArray(levels))levels=[];
     for(const level of levels){if(typeof level==='string'&&!['auto','off','on','true','false'].includes(level)){const names={low:'Bajo',medium:'Medio',high:'Alto',max:'Máximo'};select.add(new Option(names[level]||level,level));}}
     if(!Array.from(select.options).some(o=>o.value===previous))state.options.think='auto';select.value=state.options.think;
-    const caps=info.capabilities||[];$('thinkingHelp').textContent=caps.includes('thinking')?'Las opciones de esfuerzo dependen del modelo. «Directo» evita el razonamiento adicional cuando está permitido.':'Este modelo no informa razonamiento configurable. El motor adapta la solicitud a sus capacidades.';
+    $('thinkingHelp').textContent=caps.includes('thinking')?'Las opciones de esfuerzo dependen del modelo. «Directo» evita el razonamiento adicional cuando está permitido.':'Este modelo no informa razonamiento configurable. El motor adapta la solicitud a sus capacidades.';
   }
   function probeTime(value){if(typeof value==='number')return value<1e12?value*1000:value;const time=Date.parse(value||'');return Number.isFinite(time)?time:0;}
   function probeResultFor(model){const results=[model.last_probe,state.probeResults[model.name]].filter(Boolean).sort((a,b)=>probeTime(b.measured_at)-probeTime(a.measured_at));if(!results.length)return null;const result=results[0];return {...result,stale:!!result.stale||!!(result.model_digest&&model.digest&&result.model_digest!==model.digest)};}
@@ -797,16 +824,30 @@
       return filter==='all'||(m.capabilities||[]).includes(filter);
     };
     const sort=$('modelSort').value;
-    const models=state.models.filter(m=>matches(m)&&(!query||[m.name,m.details?.family,m.details?.parameter_size,m.details?.quantization_level,...(m.capabilities||[])].some(text=>String(text??'').toLowerCase().includes(query))))
-      .sort((a,b)=>sort==='size'?number(a.size)-number(b.size):sort==='context'?number(b.context_length)-number(a.context_length):sort==='measured'?number(probeResultFor(b)?.speed)-number(probeResultFor(a)?.speed):a.name.localeCompare(b.name));
+    const modelInfo=m=>m.model_info||{};
+    const textFor=(m,key)=>String(m.details?.[key]||'');
+    const ranking=['recommended','tight','multi','ram','insufficient','unknown'];
+    const recommendationRank=m=>{const position=ranking.indexOf((state.runtime?.recommendations?.[m.name]||m.recommendation)?.level);return position<0?ranking.length:position;};
+    const comparators={size:(a,b)=>number(a.size)-number(b.size),context:(a,b)=>number(b.context_length)-number(a.context_length),
+      measured:(a,b)=>number(probeResultFor(b)?.speed)-number(probeResultFor(a)?.speed),
+      family:(a,b)=>textFor(a,'family').localeCompare(textFor(b,'family')),
+      parameters:(a,b)=>number(modelInfo(b)['general.parameter_count'])-number(modelInfo(a)['general.parameter_count']),
+      quantization:(a,b)=>textFor(a,'quantization_level').localeCompare(textFor(b,'quantization_level')),
+      compatibility:(a,b)=>recommendationRank(a)-recommendationRank(b)};
+    const models=state.models.filter(m=>matches(m)&&(!query||[m.name,m.digest,m.details?.family,m.details?.parameter_size,
+      m.details?.quantization_level,modelInfo(m)['general.architecture'],...(m.capabilities||[])].some(text=>String(text??'').toLowerCase().includes(query))))
+      .sort((a,b)=>(comparators[sort]?.(a,b)||0)||a.name.localeCompare(b.name));
     if(!models.length){const p=document.createElement('p');p.className='empty-note';p.textContent=state.models.length?'No hay modelos que coincidan con este filtro.':'No hay modelos locales disponibles. Comprueba Ollama y actualiza.';root.append(p);return;}
     for(const m of models){const selected=m.name===state.model;const card=document.createElement('article');card.className=`model-card${selected?' selected':''}`;
       const head=document.createElement('div');head.className='model-card-head';const title=document.createElement('h4');title.textContent=m.name;const favorite=document.createElement('button');favorite.className='favorite-button';favorite.textContent=favorites.has(m.name)?'★':'☆';favorite.setAttribute('aria-label',`${favorites.has(m.name)?'Quitar de':'Añadir a'} favoritos ${m.name}`);favorite.setAttribute('aria-pressed',String(favorites.has(m.name)));favorite.onclick=()=>{const set=new Set(localPrefs.favoriteModels||[]);set.has(m.name)?set.delete(m.name):set.add(m.name);localPrefs.favoriteModels=Array.from(set);savePreferences();renderModelCards();};head.append(title,favorite);card.append(head);
       const detail=document.createElement('p');detail.className='model-detail';detail.textContent=[bytes(m.size),m.details?.parameter_size,m.details?.quantization_level,m.context_length?`Contexto máximo ${count(m.context_length)} tokens`:null].filter(Boolean).join(' · ');card.append(detail);
       const attrs=document.createElement('details');attrs.className='model-comparison';const caption=document.createElement('summary');caption.textContent='Identidad y memoria del modelo';attrs.append(caption);
-      const info=m.model_info||{};const params=Object.entries(info).find(([key])=>key.endsWith('.parameter_count'));
+      const info=modelInfo(m);const params=Object.entries(info).find(([key])=>key.endsWith('.parameter_count'));
+      const active=Object.entries(info).find(([key,value])=>key.endsWith('.active_parameter_count')&&Number.isFinite(value));
       const details=[m.digest?`Digest ${m.digest}`:null,info['general.architecture']?`Arquitectura ${info['general.architecture']}`:null,params?`Parámetros totales ${count(params[1])}`:null,
-        m.storage?`Capas exclusivas ${bytes(m.storage.exclusive_layer_bytes)} · capas ausentes ${count(m.storage.unavailable_layers)}`:null,
+        active?`Parámetros activos informados ${count(active[1])}`:null,
+        m.storage?`Capas exclusivas ${bytes(m.storage.exclusive_layer_bytes)} · compartidas ${bytes(Math.max(0,m.storage.size-m.storage.exclusive_layer_bytes))} · ausentes ${count(m.storage.unavailable_layers)}`:null,
+        m.name===state.model?`Contexto configurado ${count(state.options.num_ctx)}`:null,
         m.effective_context?`Contexto efectivo ${count(m.effective_context)}`:null,loaded.has(m.name)||m.loaded?'En memoria':null];
       for(const line of details.filter(Boolean)){const text=document.createElement('p');text.className='model-detail';text.textContent=line;attrs.append(text);}card.append(attrs);
       if(m.purpose){
@@ -820,7 +861,7 @@
       fileStatus.className='model-detail';
       fileStatus.textContent=result?.stale?'Archivos · requiere repetir la prueba':result?.tools_verified?'Archivos · comprobados en este equipo':result?'Archivos · sin comprobar en el último intento':'Archivos · pendiente de prueba';
       card.append(fileStatus);
-      const caps=document.createElement('div');caps.className='capability-tags';for(const [key,label] of [['tools','Herramientas nativas declaradas'],['vision','Imágenes'],['thinking','Razonamiento']])if(m.capabilities?.includes(key)){const tag=document.createElement('span');tag.textContent=label;caps.append(tag);}if(!m.capabilities?.includes('tools')){const tag=document.createElement('span');tag.textContent=m.inspected||m.capabilities?.length?'Puede intentar con JSON':'Capacidades por consultar';caps.append(tag);}card.append(caps);
+      const caps=document.createElement('div');caps.className='capability-tags';for(const [key,label] of [['completion','Texto y chat'],['embedding','Embeddings'],['tools','Herramientas nativas declaradas'],['vision','Imágenes'],['thinking','Razonamiento']])if(m.capabilities?.includes(key)){const tag=document.createElement('span');tag.textContent=label;caps.append(tag);}if(!m.capabilities?.includes('tools')){const tag=document.createElement('span');tag.textContent=m.inspected||m.capabilities?.length?'Puede intentar con JSON':'Capacidades por consultar';caps.append(tag);}card.append(caps);
       if(m.recommendation){const recommendation=document.createElement('p');recommendation.className=`model-recommendation ${m.recommendation.level||'unknown'}`;const label=document.createElement('strong');label.textContent=m.recommendation.label;const text=document.createElement('span');text.textContent=m.recommendation.detail||'Estimación para el equipo detectado.';recommendation.append(label,text);card.append(recommendation);}
       const comparison=document.createElement('details');comparison.className='model-comparison';const compareTitle=document.createElement('summary');compareTitle.textContent='Comparar tarjetas gráficas';comparison.append(compareTitle);
       const recommendations=m.gpu_recommendations||[];

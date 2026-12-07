@@ -17,6 +17,7 @@ from generation_metrics import GenerationMetrics
 from hardware_monitor import HardwareMonitor, _gpu_rows
 from linux_telemetry import _diskstats, _rates, memory_pressure
 from model_advisor import advise_models
+from performance_sampling import ResourceWindow
 from portable_runtime import PortableError, Supervisor, atomic_json, layout
 from identity_fixture382 import prepared
 from studio_preferences import advanced_generation, validate_preferences
@@ -202,6 +203,27 @@ class RecoveryTests(unittest.TestCase):
 
 
 class MeasurementsTests(unittest.TestCase):
+    def test_short_response_records_final_gpu_attribution_without_refreshing_global_sensors(self):
+        card = {'id': CARDS[0], 'uuid': CARDS[0], 'name': 'GPU de prueba', 'source': 'nvidia-smi'}
+        monitor = HardwareMonitor(clock=lambda:2)
+        monitor._cached = {'gpus': [card]}
+
+        def collect(gpus, _ownership):
+            gpus[0]['attribution'] = {'processes':[{'pid':1}], 'own_vram_mib':240}
+            return [{'role':'worker', 'pss':4096, 'rss':8192}]
+
+        app = SimpleNamespace(compute=SimpleNamespace(paths={}, engine=lambda:{'profile':{'mode':'cuda'}}),
+                              hardware=monitor, preferences=lambda:{})
+        watch = ResourceWindow(app)
+        watch.record({'sampled_at':1, 'gpus':[{**card, 'temp':65}]})
+        with patch.object(monitor, '_attribute', side_effect=collect), patch.object(monitor, 'sample') as global_sample:
+            watch.finish()
+            global_sample.assert_not_called()
+        gpu = watch.summary()['gpu_observed'][0]
+        self.assertEqual((gpu['runner_observed'], gpu['vram_peak_mib'], gpu['temperature_peak_c']), (True, 240, 65))
+        self.assertEqual(watch.summary()['ollama_pss_peak_bytes'], 4096)
+        self.assertNotIn('attribution', card)
+
     def test_two_identically_named_cards_maintain_different_identities(self):
         rows='\n'.join(f'{i}, {card}, GeForce, 8192, 512, 7680, 0, N/A, 580.82, 00000000:0{i}:00.0' for i,card in enumerate(CARDS[:2]))
         gpus,error=_gpu_rows(rows)

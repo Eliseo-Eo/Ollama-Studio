@@ -58,8 +58,11 @@ class GenerationMetrics:
             return sum(values) if values and all(value is not None for value in values) else None
 
         prompt, generated, duration = (total(field) for field in ('prompt_eval_count', 'eval_count', 'eval_duration'))
+        engine_total = total('total_duration')
         return {'model_calls': self.calls, 'model_total_input_tokens': prompt, 'model_total_output_tokens': generated,
+                'model_cached_input_tokens': total('prompt_eval_cached_count'),
                 'model_tokens_per_second': rate(generated, duration),
                 'model_prompt_tokens_per_second': rate(prompt, total('prompt_eval_duration')),
+                'model_engine_ms': round(engine_total / 1e6, 3) if engine_total is not None else None,
                 'model_transport_ms': round(sum(call['transport_duration_ms'] for call in self.calls
                                                 if 'transport_duration_ms' in call), 3) if self.calls else None}
