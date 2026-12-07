@@ -149,7 +149,7 @@ class Benchmarks:
                 content = (chunk.get('message') or {}).get('content')
                 if isinstance(content, str):
                     answer = (answer + content)[:8192]
-            observe.record(self.app.hardware.sample())
+            observe.finish()
         call = meter.calls[-1]
         stats = call['ollama']
         loaded = next((item for item in self.app.client.json('/api/ps', timeout=4).get('models', [])
@@ -212,7 +212,7 @@ class Benchmarks:
                     if current != profile:
                         switched = True
                         activity.update('switching', message='Preparando el perfil temporal…')
-                        receipt = activity.channel.change(profile, persist=False)
+                        receipt = activity.change(profile, persist=False)
                         if not receipt.get('ok'):
                             raise ValueError(receipt.get('error') or 'No se aplicó el perfil de prueba.')
                     if self._model(params['model'])['digest'] != result['digest']:
@@ -237,7 +237,7 @@ class Benchmarks:
                 if switched:
                     activity.update('restoring', can_cancel=False, message='Restaurando el perfil anterior…')
                     try:
-                        restored = activity.channel.change(original, persist=False)
+                        restored = activity.change(original, persist=False)
                         if not restored.get('ok'):
                             raise ValueError(restored.get('error') or 'No se confirmó la restauración.')
                     except (OSError, ValueError, RuntimeError) as exc:

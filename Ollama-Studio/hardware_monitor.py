@@ -361,6 +361,7 @@ class HardwareMonitor:
         if not any(gpu.get('source') == 'nvidia-smi' for gpu in gpus):
             return list(actual.values())
         engine = {entry['identity']['pid']: entry['identity'] for entry in ownership.get('engine', [])}
+        runners = {entry['identity']['pid']: entry['identity'] for entry in ownership.get('runners', [])}
         executable = self._locate_command('nvidia-smi')
         try:
             result = self._nvidia_query(executable, '--query-compute-apps=gpu_uuid,pid,used_gpu_memory')
@@ -380,8 +381,8 @@ class HardwareMonitor:
                 if gpu.get('source') != 'nvidia-smi' or not gpu.get('uuid'):
                     continue
                 entries = observed.get(gpu['uuid'].lower(), {})
-                owned = [{'pid': pid, 'start_ticks': engine[pid]['start_ticks'], 'vram_mib': used}
-                         for pid, used in entries.items() if pid in engine and self.identity(engine[pid])]
+                owned = [{'pid': pid, 'start_ticks': runners[pid]['start_ticks'], 'vram_mib': used}
+                         for pid, used in entries.items() if pid in runners and self.identity(runners[pid])]
                 gpu['attribution'] = {'source': 'nvidia-smi compute-apps', 'processes': owned,
                                       'other_compute_processes': sum(pid not in engine for pid in entries),
                                       'own_vram_mib': sum(row['vram_mib'] for row in owned) if owned and
@@ -550,6 +551,11 @@ class HardwareMonitor:
             return gpus, None
         message = 'No se identificó una GPU mediante nvidia-smi, DRM o PCI; las métricas no están disponibles.'
         return [], message + (' ' + nvidia_error if nvidia_error else '')
+
+    def invalidate(self):
+        with self._lock:
+            self._cached = None
+            self._cached_at = None
 
     def active_processes(self):
         """Actualiza la atribución sin repetir consultas de sensores y discos."""

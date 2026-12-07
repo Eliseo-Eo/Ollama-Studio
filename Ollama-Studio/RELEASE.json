@@ -181,8 +181,8 @@
     },
     {
       "path": "benchmarks.py",
-      "bytes": 15399,
-      "sha256": "05b65e29d683a120fe6f105f68ef04f580b804b410d41b2fa13ff0a23fca1be7",
+      "bytes": 15357,
+      "sha256": "f4900dab1cd56e1a1b081ec058f37bf7ad1ce4ad04c745403243ee7bc3e265f9",
       "mode": "0o644"
     },
     {
@@ -199,8 +199,8 @@
     },
     {
       "path": "compute_activities.py",
-      "bytes": 6157,
-      "sha256": "e60a23bf269ab9e86c9724757de7128f07c057a2845f88ad04695117963358b9",
+      "bytes": 6969,
+      "sha256": "6bfcfea9834d78cd7b80d4bada34b9b2516f73ea87f0d58e07e9841945f559f4",
       "mode": "0o644"
     },
     {
@@ -235,8 +235,8 @@
     },
     {
       "path": "hardware_monitor.py",
-      "bytes": 31051,
-      "sha256": "b9102dc82538a87bd95dc8603b7e1e304111f22800d1c3cb805ff1605aab86c2",
+      "bytes": 31279,
+      "sha256": "8ee880a02c5a2f7efe7273d0ffc5f05cbc265c8ae80f37fe0e3c3ede769db9cb",
       "mode": "0o644"
     },
     {
@@ -619,8 +619,8 @@
     },
     {
       "path": "tests/test_compute390.py",
-      "bytes": 16552,
-      "sha256": "cdb9fa532be7dc0f5de48cc09b48ef37ca7602e060280b642f1a9e49d1df99c7",
+      "bytes": 17467,
+      "sha256": "e7639fd5ca731010237b3d8628aed5b062c4ee81d1f886948897b5dcf4b516ab",
       "mode": "0o644"
     },
     {

@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import engine_control
 from benchmarks import Benchmarks, parse_benchmark, summary
-from compute_activities import ComputeActivities
+from compute_activities import ComputeActivities, inference_runners
 from engine_profile import effective_profile, load_profile, normalize_selection, save_profile
 from generation_metrics import GenerationMetrics
 from hardware_monitor import HardwareMonitor, _gpu_rows
@@ -108,7 +108,8 @@ class SelectionTests(unittest.TestCase):
 class ActivityTests(unittest.TestCase):
     def setUp(self):
         self.app=SimpleNamespace(lock=threading.RLock(),active_job=None,jobs={},active_probe=None,
-                                 downloads=SimpleNamespace(active=None),runtime_cache=(0,None))
+                                 downloads=SimpleNamespace(active=None),runtime_cache=(0,None),
+                                 runtime_lock=threading.Lock(),hardware=HardwareMonitor())
         self.calls=[]
         channel=SimpleNamespace(change=self.change,close=lambda:None)
         self.activity=ComputeActivities(self.app,channel=channel)
@@ -125,6 +126,8 @@ class ActivityTests(unittest.TestCase):
         self.fail('La operación no comunicó el estado esperado.')
 
     def test_active_inference_waits_and_prevents_a_concurrent_restart(self):
+        self.app.hardware._cached = {'gpus': [{'id':'motor anterior'}]}
+        self.app.runtime_cache = (10, {'engine':'anterior'})
         self.app.jobs['task']=SimpleNamespace(done=False)
         self.app.active_job='task'
         self.activity.start({'selection':{'mode':'cpu'}})
@@ -136,6 +139,8 @@ class ActivityTests(unittest.TestCase):
             self.app.jobs['task'].done=True
         self.wait_until(lambda:self.activity.status()['operation']['done'])
         self.assertEqual(self.calls[0]['mode'],'cpu')
+        self.assertIsNone(self.app.hardware._cached)
+        self.assertEqual(self.app.runtime_cache, (0,None))
 
     def test_downloading_change_cancelled_without_calling_supervisor(self):
         self.app.downloads.active='download'
@@ -238,9 +243,17 @@ class MeasurementsTests(unittest.TestCase):
         other={'pid':91,'start_ticks':'9'}
         metrics=HardwareMonitor(identity=lambda identity:identity==record,
                                 locate_command=lambda name:'/fixture/nvidia-smi')
-        metrics._nvidia_query=lambda *args: SimpleNamespace(returncode=0,stdout=f'{CARDS[0]},90,256\n{CARDS[0]},91,512\n{CARDS[0]},92,1024\n')
+        probe = {'pid':93,'start_ticks':'11'}
+        metrics.identity = lambda identity: identity in (record,probe)
+        metrics._nvidia_query=lambda *args: SimpleNamespace(returncode=0,stdout=f'{CARDS[0]},90,256\n{CARDS[0]},91,512\n{CARDS[0]},92,1024\n{CARDS[0]},93,24\n')
         gpu={'source':'nvidia-smi','uuid':CARDS[0]}
-        metrics._attribute([gpu],{'engine':[{'identity':record},{'identity':other}]})
+        engine = [{'identity':record},{'identity':other},{'identity':probe}]
+        command = {90:[b'llama-server',b'--model',b'pesos'],91:[b'ollama',b'runner',b'--model=pesos'],
+                   93:[b'llama-server',b'--list-devices']}
+        with patch('compute_activities._command_arguments',side_effect=lambda entry:command[entry['pid']]):
+            runners = inference_runners(engine)
+        self.assertEqual(runners, engine[:2])
+        metrics._attribute([gpu],{'engine':engine,'runners':runners})
         self.assertEqual(gpu['attribution']['own_vram_mib'],256)
         self.assertEqual(gpu['attribution']['other_compute_processes'],1)
         self.assertIsNone(gpu['attribution']['compute_activity'])

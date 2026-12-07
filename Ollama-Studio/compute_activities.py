@@ -7,7 +7,17 @@ import time
 import uuid
 
 from engine_profile import load_profile, normalize_selection, permitted_nvidia
-from portable_runtime import owned_instance, owned_process_records, process_identity
+from portable_runtime import _command_arguments, owned_instance, owned_process_records, process_identity
+
+
+def inference_runners(engine):
+    runners = []
+    for entry in engine:
+        arguments = _command_arguments(entry['identity'])[1:]
+        has_model = any(argument == b'--model' or argument.startswith(b'--model=') for argument in arguments)
+        if has_model and b'--list-devices' not in arguments:
+            runners.append(entry)
+    return runners
 
 
 class ComputeActivities:
@@ -56,7 +66,16 @@ class ComputeActivities:
             processes.append({'role': 'studio', 'identity': studio})
         token = state.get('engine_token')
         engine = owned_process_records(self.paths, state, engine_token=token) if token else []
-        return {'processes': processes, 'engine': engine}
+        return {'processes': processes, 'engine': engine, 'runners': inference_runners(engine)}
+
+    def change(self, selection, *, persist, operation=None):
+        try:
+            return self.channel.change(selection, persist=persist, operation=operation)
+        finally:
+            # Una muestra del motor anterior nunca debe describir el nuevo perfil.
+            with self.app.runtime_lock:
+                self.app.hardware.invalidate()
+                self.app.runtime_cache = (0, None)
 
     def status(self):
         with self.app.lock:
@@ -121,7 +140,7 @@ class ComputeActivities:
                 if stop.is_set():
                     raise InterruptedError('Se canceló la operación antes del reinicio.')
                 self.update('applying', can_cancel=False, message='Reiniciando el motor privado…')
-            return self.channel.change(selection, persist=True, operation=operation)
+            return self.change(selection, persist=True, operation=operation)
 
         return self.begin('profile', worker)
 
