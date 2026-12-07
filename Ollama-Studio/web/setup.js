@@ -42,8 +42,11 @@ function render(state) {
   node('browse').disabled = running;
   node('profile').disabled = running;
   for (const id of ['applyProfile','cleanupApply','verify','repair','scan','diagnostic','previewUpdate',
-                         'applyUpdate','uninstallPlan','packagePath','legacy','changeProfile','cleanupCategory'])
+                         'uninstallPlan','packagePath','legacy','changeProfile','cleanupCategory','recoverUpdate',
+                         'backupCategories','backupPath','backupDigest','exportBackup','restoreBackup',
+                         'restoreCategory','trustedUpdateHash'])
     node(id).disabled=running;
+  syncUpdateButton(running);
   node('launchStudio').disabled = running || !selection?.components?.engine;
   node('rollback').disabled = running || !selection?.rollback_available;
   node('cancelOperation').hidden = !running || !state.cancellable;
@@ -79,6 +82,12 @@ function render(state) {
     lastResult = state.started_at;
     if (state.result.storage) renderStorage(state.result.storage);
     if (state.result.diagnostic) saveDiagnostic(state.result.diagnostic);
+    if (state.result.backup) {
+      node('backupDigest').value=state.result.sha256;
+      node('backupResult').textContent=`Respaldo verificado en ${state.result.backup}. SHA-256 ${state.result.sha256}`;
+    } else if (state.result.restored) {
+      node('backupResult').textContent='Se comprobó la restauración de la categoría elegida.';
+    }
     if (state.result.volume_change_bytes != null)
       node('storageSummary').textContent = `Variación libre observada: ${gb(state.result.volume_change_bytes)}. El volumen puede tener otras escrituras.`;
   }
@@ -239,6 +248,19 @@ const action = async (operation, extra={}) => {
   try { render(await api('/api/maintenance', {folder:folder(), operation, ...extra})); }
   catch(error) { node('status').textContent=error.message; }
 };
+node('exportBackup').onclick = () => {
+  const categories = [...node('backupCategories').querySelectorAll(':checked')].map(input=>input.value);
+  if (!categories.length || !node('backupPath').value.trim()) {
+    node('backupResult').textContent='Escribe una ruta y selecciona los datos que quieres conservar.';
+    return;
+  }
+  action('backup-export', {backup:node('backupPath').value.trim(), categories});
+};
+node('restoreBackup').onclick = () => action('backup-restore', {
+  backup:node('backupPath').value.trim(), value:node('restoreCategory').value,
+  sha256:node('backupDigest').value.trim().toLowerCase()
+});
+node('recoverUpdate').onclick = () => action('recover');
 node('verify').onclick = () => action('verify');
 node('repair').onclick = () => action('repair');
 node('scan').onclick = () => action('scan');
@@ -246,6 +268,11 @@ node('diagnostic').onclick = () => action('diagnostic');
 node('rollback').onclick = () => {
   if (confirm('¿Verificar y activar la generación anterior?')) action('rollback');
 };
+function syncUpdateButton(running=false) {
+  const digest=node('trustedUpdateHash').value.trim().toLowerCase();
+  node('applyUpdate').disabled=running || !updatePlan || digest !== updatePlan.sha256;
+}
+node('trustedUpdateHash').oninput=()=>syncUpdateButton();
 node('packagePath').oninput = () => {
   updatePlan = null;
   node('updateDetails').textContent = '';
@@ -259,10 +286,11 @@ node('previewUpdate').onclick = async () => {
     updatePlan = {...info, package:packagePath};
     node('updateDetails').textContent = `Versión ${info.version} · ${gb(info.bytes_instalados)} de archivos · SHA-256 ${info.sha256}. Comprueba la huella de la publicación antes de continuar.`;
     node('applyUpdate').hidden = false;
+    syncUpdateButton();
   } catch(error) { node('updateDetails').textContent=error.message; }
 };
 node('applyUpdate').onclick = () => {
-  if (!updatePlan) return;
+  if (!updatePlan || node('applyUpdate').disabled) return;
   const {package:packagePath, sha256} = updatePlan;
   node('applyUpdate').hidden = true;
   updatePlan = null;

@@ -8,8 +8,10 @@ RUNTIME_ARGS=()
 while (($#)); do
   case "$1" in
     --help|-h)
+      CHANNEL=''
+      [[ ! -f RELEASE_CHANNEL.txt ]] || read -r CHANNEL < RELEASE_CHANNEL.txt
       printf '%s\n' \
-        "Ollama Studio $(<VERSION) · instalación aislada" \
+        "Ollama Studio $(<VERSION)${CHANNEL:+ $CHANNEL} · instalación aislada" \
         'Uso: bash INICIAR.sh [opciones]' \
         '  Sin opciones: prepara lo faltante, inicia Ollama privado y ofrece modelos.' \
         '  --offline       Inicia sin instalar ni descargar nada.' \

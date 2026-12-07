@@ -83,6 +83,12 @@ def main():
     args.output.parent.mkdir(parents=True, exist_ok=True)
     manifest = {'application': 'Ollama Studio', 'version': version, 'root_folder': 'Ollama-Studio',
                 'models_included': False, 'private_runtime_included': False, 'files': []}
+    channel_file = ROOT / 'RELEASE_CHANNEL.txt'
+    if channel_file.is_file():
+        channel = channel_file.read_text(encoding='ascii').strip()
+        if not re.fullmatch(r'RC[1-9][0-9]{0,3}', channel):
+            raise ValueError('Canal de publicación inválido.')
+        manifest['release'] = f'{version} {channel}'
     with zipfile.ZipFile(args.output, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
         for path, relative in files:
             raw = path.read_bytes()

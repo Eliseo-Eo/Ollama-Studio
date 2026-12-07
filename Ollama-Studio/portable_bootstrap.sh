@@ -72,8 +72,8 @@ done
 getconf GNU_LIBC_VERSION >/dev/null 2>&1 || fail 'Se requiere Linux con glibc, como Ubuntu o Debian; Alpine/musl no es compatible con este paquete.'
 ARCH=$(uname -m)
 case "$ARCH" in
-  x86_64) MAMBA_ASSET=micromamba-linux-64; MAMBA_SHA256=701f39c06f8e6a670a0e186c8479b9e5c0502a2f0cda6cef65d83bdd2875e8bd ;;
-  aarch64|arm64) MAMBA_ASSET=micromamba-linux-aarch64; MAMBA_SHA256=3bb56786e21b9b24024f599fe9185b4a59dc3f9f59937a42311ee583adbbb23c ;;
+  x86_64) LOCK_PLATFORM=linux-64; MAMBA_ASSET=micromamba-linux-64; MAMBA_SHA256=701f39c06f8e6a670a0e186c8479b9e5c0502a2f0cda6cef65d83bdd2875e8bd ;;
+  aarch64|arm64) LOCK_PLATFORM=linux-aarch64; MAMBA_ASSET=micromamba-linux-aarch64; MAMBA_SHA256=3bb56786e21b9b24024f599fe9185b4a59dc3f9f59937a42311ee583adbbb23c ;;
   *) fail "Arquitectura no admitida: $ARCH. Se admite Linux x86_64 y ARM64." ;;
 esac
 if [[ $ARCH == x86_64 ]]; then
@@ -95,7 +95,7 @@ safe_paths() {
       [[ ! -e $path || -d $path ]] || { printf 'Se esperaba una carpeta: %s\n' "$path" >&2; return 1; }
     done
   done
-  for path in "$STUDIO_MAMBA" "$PORTABLE_ROOT/logs/environment.json" "$PORTABLE_ROOT/logs/environment.prefix" "$PORTABLE_ROOT/logs/environment.spec.sha256" "$PORTABLE_ROOT/install-manifest.json" "$PORTABLE_ROOT/logs/setup.json" "$PORTABLE_ROOT/run/studio.lock" "$PROFILE_FILE"; do
+  for path in "$STUDIO_MAMBA" "$PORTABLE_ROOT/logs/environment.json" "$PORTABLE_ROOT/logs/environment.prefix" "$PORTABLE_ROOT/logs/environment.spec.sha256" "$PORTABLE_ROOT/logs/environment.lock.sha256" "$PORTABLE_ROOT/install-manifest.json" "$PORTABLE_ROOT/logs/setup.json" "$PORTABLE_ROOT/run/studio.lock" "$PROFILE_FILE"; do
     [[ ! -L $path ]] || { printf 'No se utilizará el enlace: %s\n' "$path" >&2; return 1; }
   done
 }
@@ -158,6 +158,23 @@ case "$PROFILE" in
   *) ENV_SPEC_SHA256=$({ selected_spec; printf '\n%s\n' "${EXTRA_PACKAGES[*]}"; } | sha256sum) ;;
 esac
 ENV_SPEC_SHA256=${ENV_SPEC_SHA256%% *}
+CONDA_LOCK="$STUDIO_DIR/bootstrap/locks/$LOCK_PLATFORM-$PROFILE-lock.yml"
+WEB_LOCK="$STUDIO_DIR/bootstrap/locks/$LOCK_PLATFORM-web.txt"
+LOCK_DIGEST=''
+if [[ -f $CONDA_LOCK && -f $WEB_LOCK && ! -L $CONDA_LOCK && ! -L $WEB_LOCK && ! -L "$STUDIO_DIR/bootstrap/locks" && ! -L "$STUDIO_DIR/bootstrap" ]]; then
+  LOCK_DIGEST=$({ cat -- "$CONDA_LOCK" "$WEB_LOCK"; } | sha256sum)
+  LOCK_DIGEST=${LOCK_DIGEST%% *}
+elif [[ -f "$STUDIO_DIR/RELEASE_CHANNEL.txt" ]]; then
+  fail 'La distribución está incompleta. No se instalarán dependencias sin candado por plataforma.'
+fi
+lock_ready() {
+  local locked=''
+  [[ -n $LOCK_DIGEST ]] || return 0
+  [[ -f "$PORTABLE_ROOT/logs/environment.lock.sha256" ]] || return 1
+  IFS= read -r locked < "$PORTABLE_ROOT/logs/environment.lock.sha256" || true
+  [[ $locked == "$LOCK_DIGEST" ]]
+}
+
 spec_ready() {
   local recorded_spec=''
   [[ -f "$PORTABLE_ROOT/logs/environment.spec.sha256" && ! -L "$PORTABLE_ROOT/logs/environment.spec.sha256" ]] || return 1
@@ -187,6 +204,7 @@ private_run() {
   env -u PYTHONHOME -u PYTHONPATH -u CONDA_PREFIX -u CONDA_DEFAULT_ENV -u CONDA_ENVS_PATH \
     -u LD_LIBRARY_PATH -u LD_PRELOAD \
     -u MAMBA_EXE -u MAMBA_TARGET_PREFIX -u MAMBA_PLATFORM -u CONDA_SUBDIR \
+    -u SSLKEYLOGFILE -u CONDA_SSL_VERIFY -u MAMBA_SSL_VERIFY -u PYTHONPYCACHEPREFIX -u CONDARC -u MAMBARC \
     HOME="$PORTABLE_ROOT/home" \
     MAMBA_ROOT_PREFIX="$PORTABLE_ROOT/mamba" \
     CONDA_PKGS_DIRS="$PORTABLE_ROOT/cache/conda" \
@@ -257,7 +275,7 @@ data=json.loads(pathlib.Path(sys.argv[1]).read_text())
 assert data.get("prefix")==str(pathlib.Path(sys.argv[2]).resolve())
 ' "$PORTABLE_ROOT/logs/environment.json" "$STUDIO_ENV" >/dev/null 2>&1
 }
-if [[ $RELOCATED == false ]] && python_ready && tools_ready && web_ready && location_ready && spec_ready; then
+if [[ $RELOCATED == false ]] && python_ready && tools_ready && web_ready && location_ready && spec_ready && lock_ready; then
   printf 'Entorno privado listo. Perfil: %s.\n' "$PROFILE"
   exit 0
 fi
@@ -319,7 +337,7 @@ cleanup() {
       fi
       if [[ ! -e $STUDIO_ENV ]]; then
         mv -- "$RELOCATION_BACKUP/runtime" "$STUDIO_ENV" || true
-        for record in environment.json environment.prefix environment.spec.sha256 install.profile; do
+        for record in environment.json environment.prefix environment.spec.sha256 environment.lock.sha256 install.profile; do
           if [[ -f "$RELOCATION_BACKUP/$record.bak" ]]; then
             cat -- "$RELOCATION_BACKUP/$record.bak" > "$PORTABLE_ROOT/logs/$record"
           else
@@ -377,9 +395,12 @@ backup_moved_environment() {
   log "Respaldo conservado dentro de la aplicación: $RELOCATION_BACKUP"
   log 'Los modelos, el historial y los proyectos se conservan. El respaldo ocupa espacio adicional y no se borra automáticamente.'
 }
+if [[ $RELOCATED == false && -n $LOCK_DIGEST ]] && ! lock_ready && [[ -f "$STUDIO_ENV/conda-meta/history" ]] && web_ready; then
+  RECONFIGURE=true
+fi
 if [[ $RECONFIGURE == true && -d $STUDIO_ENV ]]; then
   RELOCATION_BACKUP=$(mktemp -d "$PORTABLE_ROOT/env-before-profile-XXXXXX")
-  for record in environment.json environment.prefix environment.spec.sha256 install.profile; do
+  for record in environment.json environment.prefix environment.spec.sha256 environment.lock.sha256 install.profile; do
     [[ ! -f "$PORTABLE_ROOT/logs/$record" ]] || cat -- "$PORTABLE_ROOT/logs/$record" > "$RELOCATION_BACKUP/$record.bak"
   done
   mv -- "$STUDIO_ENV" "$RELOCATION_BACKUP/runtime" || fail 'No se pudo respaldar el entorno anterior.'
@@ -429,7 +450,7 @@ if ! valid_mamba; then
   log "micromamba $MICROMAMBA_VERSION verificado por SHA256."
 fi
 
-if ! python_ready || ! tools_ready || ! location_ready || ! spec_ready; then
+if ! python_ready || ! tools_ready || ! location_ready || ! spec_ready || ! lock_ready; then
   [[ -f "$STUDIO_DIR/portable-environment.txt" && ! -L "$STUDIO_DIR/portable-environment.txt" ]] || fail 'Falta portable-environment.txt; extrae el paquete completo.'
   log "Preparando dependencias del perfil $PROFILE dentro de la carpeta…"
   printf '%s\n' "$PROFILE" > "$PROFILE_FILE"
@@ -445,11 +466,23 @@ if ! python_ready || ! tools_ready || ! location_ready || ! spec_ready; then
   # Write before the transaction, so an interrupted install can also be checked
   # safely if its folder is later moved. No marker is written by --check/offline.
   printf '%s\n' "$STUDIO_ENV" > "$PORTABLE_ROOT/logs/environment.prefix"
-  run_logged private_run "$STUDIO_MAMBA" --no-rc "$mamba_action" --yes \
-    --root-prefix "$PORTABLE_ROOT/mamba" --prefix "$STUDIO_ENV" \
-    --override-channels --channel https://conda.anaconda.org/conda-forge \
-    --strict-channel-priority --allow-downgrade --no-shortcuts --file "$install_spec" "${EXTRA_PACKAGES[@]}" \
-    || fail 'No se pudieron preparar los paquetes privados. Revisa Internet y el espacio libre; vuelve a ejecutar INICIAR.sh para reanudar.'
+  if [[ -n $LOCK_DIGEST ]]; then
+    # The conda-lock reader verifies every archive SHA-256 before extracting it.
+    # Use create for an exact profile, and rebuild an unlocked environment with a backup.
+    force_reinstall=()
+    [[ $mamba_action != install ]] || force_reinstall=(--force-reinstall)
+    run_logged private_run "$STUDIO_MAMBA" --no-rc "$mamba_action" --yes \
+      --root-prefix "$PORTABLE_ROOT/mamba" --prefix "$STUDIO_ENV" \
+      --safety-checks enabled --extra-safety-checks --allow-downgrade --no-shortcuts \
+      "${force_reinstall[@]}" --file "$CONDA_LOCK" \
+      || fail 'No se pudieron preparar los paquetes fijados. Revisa el registro de integridad, Internet y el espacio disponible.'
+  else
+    run_logged private_run "$STUDIO_MAMBA" --no-rc "$mamba_action" --yes \
+      --root-prefix "$PORTABLE_ROOT/mamba" --prefix "$STUDIO_ENV" \
+      --override-channels --channel https://conda.anaconda.org/conda-forge \
+      --strict-channel-priority --allow-downgrade --no-shortcuts --file "$install_spec" "${EXTRA_PACKAGES[@]}" \
+      || fail 'No se pudieron preparar los paquetes privados. Revisa Internet y el espacio libre; vuelve a ejecutar INICIAR.sh para reanudar.'
+  fi
 fi
 python_ready || fail 'El Python privado no pasó la comprobación de versión, ruta, HTTPS y zonas horarias.'
 
@@ -477,12 +510,20 @@ tools_ready || fail 'Las herramientas del perfil no están completas. Consulta e
 # The conda transaction has completed. A later PyPI outage must retry only the
 # web dependency instead of reinstalling this already verified environment.
 printf '%s\n' "$ENV_SPEC_SHA256" > "$PORTABLE_ROOT/logs/environment.spec.sha256"
-if ! web_ready; then
+if ! web_ready || ! lock_ready; then
   log 'Instalando el buscador de Internet en el Python privado…'
+  pip_packages=("ddgs==$DDGS_VERSION")
+  if [[ -n $LOCK_DIGEST ]]; then
+    pip_packages=(--require-hashes --only-binary=:all: --requirement "$WEB_LOCK")
+  fi
   run_logged private_run "$STUDIO_ENV/bin/python" -I -B -m pip --isolated install \
     --disable-pip-version-check --no-user --cache-dir "$PORTABLE_ROOT/cache/pip" \
-    --index-url https://pypi.org/simple "ddgs==$DDGS_VERSION" \
-    || fail 'No se completó la instalación del buscador privado. Vuelve a ejecutar INICIAR.sh con Internet.'
+    --index-url https://pypi.org/simple "${pip_packages[@]}" \
+    || fail 'No se completó la instalación del buscador privado. Comprueba el registro del paquete y vuelve a intentarlo.'
+  if [[ -n $LOCK_DIGEST ]]; then
+    private_run "$STUDIO_ENV/bin/python" -I -B -m pip --isolated check >/dev/null \
+      || fail 'Faltan dependencias transitivas del Python privado.'
+  fi
 fi
 web_ready || fail 'El buscador se instaló pero no pudo importarse en el Python privado.'
 
@@ -504,6 +545,11 @@ temporary.replace(target)
 PY
 printf '%s\n' "$STUDIO_ENV" > "$PORTABLE_ROOT/logs/environment.prefix"
 printf '%s\n' "$ENV_SPEC_SHA256" > "$PORTABLE_ROOT/logs/environment.spec.sha256"
+if [[ -n $LOCK_DIGEST ]]; then
+  run_logged private_run "$STUDIO_ENV/bin/python" -I -B "$STUDIO_DIR/tools/verify_dependencies.py" "$CONDA_LOCK" "$WEB_LOCK" \
+    || fail 'El inventario final difiere de las dependencias fijadas.'
+  printf '%s\n' "$LOCK_DIGEST" > "$PORTABLE_ROOT/logs/environment.lock.sha256"
+fi
 write_status ready 'Python y todas las herramientas portables se comprobaron correctamente.'
 FINALIZED=true
 log "Entorno privado listo: perfil $PROFILE."

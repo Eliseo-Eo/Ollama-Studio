@@ -47,11 +47,16 @@ def local_origin(headers, hosts, *, public_navigation=False):
     return origin
 
 
-def read_login_code(handler):
-    lengths = handler.headers.get_all('Content-Length', [])
-    if len(lengths) != 1 or handler.headers.get('Transfer-Encoding') is not None:
+def request_length(headers):
+    lengths = headers.get_all('Content-Length', [])
+    if (len(lengths) != 1 or not re.fullmatch(r'[0-9]{1,10}', lengths[0])
+            or headers.get('Transfer-Encoding') is not None):
         raise ValueError('Longitud de solicitud inválida.')
-    size = int(lengths[0])
+    return int(lengths[0])
+
+
+def read_login_code(handler):
+    size = request_length(handler.headers)
     if not 0 < size <= 256 or handler.headers.get_content_type() != 'application/json':
         raise ValueError('Solicitud de acceso inválida.')
     payload = json.loads(handler.rfile.read(size))

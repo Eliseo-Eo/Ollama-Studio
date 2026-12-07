@@ -42,3 +42,19 @@ button:disabled {opacity:.65}
   #storageDetails {display:block}
   dd {margin-bottom:.5rem}
 }
+
+#backupPanel input:not([type="checkbox"]), #trustedUpdateHash {margin-bottom:.7rem}
+#backupPanel label[for="backupDigest"], #backupPanel label[for="restoreCategory"] {margin-top:.65rem}
+#backupPanel select {max-width:100%;margin-bottom:.7rem}
+#backupResult {overflow-wrap:anywhere}
+@media (prefers-color-scheme:light) {
+  :root {color-scheme:light;background:#f7f7fb;color:#221d32}
+  p,small,dd,pre {color:#433c57}
+  fieldset,section {background:#fff;border-color:#b2abc6}
+  #destination,select,input:not([type="checkbox"]) {background:#fff;color:#221d32;border-color:#79718f}
+  button {background:#ede8fa;border-color:#8b80a8}
+  button[type=submit] {background:#694ab8;color:white}
+  #version {color:#56398c}
+  section.danger {background:#fff4f6;border-color:#ad5f73}
+  :focus-visible {outline-color:#583998}
+}

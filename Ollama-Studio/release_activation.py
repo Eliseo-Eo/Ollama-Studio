@@ -53,6 +53,18 @@ def active_code(root):
     return generation_path(root, release_state(root)['active'])
 
 
+def release_label(code):
+    code = Path(code)
+    version = (code/'VERSION').read_text(encoding='utf-8').strip()
+    try:
+        channel = (code/'RELEASE_CHANNEL.txt').read_text(encoding='ascii').strip()
+    except FileNotFoundError:
+        return version
+    if not re.fullmatch(r'RC[1-9][0-9]{0,3}', channel):
+        raise ValueError('El canal del lanzamiento no es válido.')
+    return f'{version} {channel}'
+
+
 def installation_root(code):
     code = Path(code)
     if (code.parent.name == 'generations' and code.parent.parent.name == '.portable'

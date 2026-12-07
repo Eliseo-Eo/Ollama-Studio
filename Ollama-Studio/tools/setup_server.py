@@ -19,14 +19,15 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT/'tools'), str(ROOT)]
-from local_session import HEADER, LOGIN_PATH, REVOKE_PATH, SessionStore, local_origin, read_login_code
+from local_session import HEADER, LOGIN_PATH, REVOKE_PATH, SessionStore, local_origin, read_login_code, request_length
 from installation_identity import classify, read_installation
 from private_logs import open_log
 from portable_uninstall import UninstallPlans
-from release_activation import active_code
+from release_activation import active_code, installation_root, release_label
+from tools.storage_backup import export_backup, restore_backup
 from release_health import get, stop_child, validate_release
 from setup_target import CLEANABLE, clean_storage, destination, folders, inventory, managed_storage, prepare, remove_model, unload_model
-from update_release import apply_package, inspect_package, rollback
+from update_release import apply_package, inspect_package, recover_pending, rollback
 MODEL_PROGRESS = re.compile(r'^pulling .+? · (\d{1,3})%$', re.I)
 ASSETS = {
     '/': ('setup.html', 'text/html; charset=utf-8'),
@@ -39,11 +40,12 @@ ASSETS = {
 class SetupServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, address=('127.0.0.1', 0), root=ROOT):
+    def __init__(self, address=('127.0.0.1', 0), root=ROOT, *, assets=None):
         super().__init__(address, Handler)
         self.root = Path(root).resolve()
-        self.assets = {rl: ((self.root/'web'/name).read_bytes(), mime) for rl, (name, mime) in ASSETS.items()
-                       if (self.root/'web'/name).is_file()}
+        self.code = Path(assets).resolve() if assets is not None else self.root
+        self.assets = {rl: ((self.code/'web'/name).read_bytes(), mime) for rl, (name, mime) in ASSETS.items()
+                       if (self.code/'web'/name).is_file()}
         self.child = None
         self.cancel = threading.Event()
         self.plans = UninstallPlans()
@@ -137,7 +139,7 @@ class SetupServer(ThreadingHTTPServer):
                     os.killpg(child.pid, signum)
 
     def install(self, target, *, engine, ocr, developer_tools, models=(), import_from=None):
-        prepare(self.root, target, import_from=import_from, cancel=self.cancel)
+        prepare(self.code, target, import_from=import_from, cancel=self.cancel)
         options = [flag for enabled, flag in ((ocr, '--ocr'), (developer_tools, '--developer-tools')) if enabled]
         self.report('Verificando requisitos y preparando dependencias')
         if engine:
@@ -309,7 +311,7 @@ class Handler(BaseHTTPRequestHandler):
                     engine_bytes = None
                 info.update(engine_bytes=engine_bytes, engine_free_bytes=9 * 1024**3,
                             cpu=hardware.get('cpu') or {}, ram=hardware.get('ram') or {},
-                            swap=hardware.get('swap') or {}, release_version=(self.server.root/'VERSION').read_text().strip(),
+                            swap=hardware.get('swap') or {}, release_version=release_label(self.server.code),
                             platform={'system': sys.platform, 'architecture': os.uname().machine},
                             gpus=gpu, models=catalogue_for_hardware(gpu, info['installed_models']))
                 return self.send(200, info)
@@ -344,11 +346,12 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             return self.send(200, {'ok': True})
         try:
-            size = int(self.headers.get('Content-Length', '0'))
+            size = request_length(self.headers)
             if not 0 < size <= 8192 or self.headers.get_content_type() != 'application/json':
                 raise ValueError()
             data = json.loads(self.rfile.read(size))
         except (TypeError, ValueError):
+            self.close_connection = True
             return self.send(400, {'error': 'Solicitud inválida.'})
         try:
             return self.perform_request(data, session)
@@ -402,7 +405,7 @@ class Handler(BaseHTTPRequestHandler):
             server.start('launch', target, 'Comprobando la instalación', lambda: server.launch(target), cancellable=False)
         elif self.path == '/api/maintenance':
             operation, value = data.get('operation'), data.get('value')
-            if not isinstance(operation, str) or operation not in {'profile','storage','scan','model','model-unload','verify','repair','update','rollback','diagnostic'}:
+            if not isinstance(operation, str) or operation not in {'profile','storage','scan','model','model-unload','verify','repair','update','rollback','recover','backup-export','backup-restore','diagnostic'}:
                 raise ValueError('Operación inválida.')
             if operation == 'profile' and (not isinstance(value, str) or value not in {'base','ocr','developer','extended'}):
                 raise ValueError('Perfil inválido.')
@@ -415,6 +418,17 @@ class Handler(BaseHTTPRequestHandler):
                 engine = target_info['components']['engine']
                 def verify(code, root):
                     return validate_release(code, root, engine=engine, cancel=server.cancel)
+                if operation == 'backup-export':
+                    result = export_backup(target, data.get('backup'), data.get('categories'), cancel=server.cancel)
+                    return result, 'Respaldo exportado y verificado.'
+                if operation == 'backup-restore':
+                    result = restore_backup(target, data.get('backup'), value, data.get('sha256'), cancel=server.cancel)
+                    return result, 'Categoría restaurada y verificada.'
+                if operation == 'recover':
+                    result = recover_pending(target)
+                    return result, {'none':'No hay una preparación pendiente.',
+                                    'discarded':'Se retiró una generación incompleta.',
+                                    'committed':'La generación publicada se conservó.'}[result['status']]
                 if operation == 'scan':
                     return {'storage':managed_storage(target, server.cancel)}, 'Inventario de almacenamiento listo.'
                 if operation == 'profile':
@@ -442,7 +456,7 @@ class Handler(BaseHTTPRequestHandler):
                     result = verify(active_code(target), target)
                 return result, 'Operación de mantenimiento comprobada.'
             server.start(operation, target, 'Preparando el mantenimiento', maintenance,
-                         cancellable=operation not in {'storage','model','diagnostic'})
+                         cancellable=operation not in {'storage','model','diagnostic','recover'})
         else:
             keep = data.get('keep')
             if type(keep) is not bool:
@@ -472,7 +486,10 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     if os.geteuid() == 0:
         raise SystemExit('Abre el instalador con tu usuario normal.')
-    with SetupServer() as server:
+    root = installation_root(ROOT)
+    if root != ROOT and (classify(root) not in {'dedicated','adopted'} or active_code(root) != ROOT):
+        raise SystemExit('Abre Mantenimiento desde la generación activa de Studio.')
+    with SetupServer(root=root, assets=ROOT) as server:
         print(f'Instalador de Ollama Studio\n{server.origin}', flush=True)
         try:
             with server.sessions.local_access(server.origin):

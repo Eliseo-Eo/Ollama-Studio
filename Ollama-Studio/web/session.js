@@ -22,7 +22,7 @@ window.StudioSession = (() => {
       const response = await window.fetch('/api/session', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({code: match[1]}), cache: 'no-store', credentials: 'omit',
-        mode: 'same-origin', redirect: 'error', referrerPolicy: 'no-referrer',
+        mode: 'same-origin', redirect: 'error', referrerPolicy: 'same-origin', referrer: location.origin + '/',
       });
       if (response.ok) {
         const data = await response.json();
@@ -41,7 +41,7 @@ window.StudioSession = (() => {
     if (token) headers.set(headerName, token);
     const reply = await window.fetch(target, {
       ...options, headers, cache:'no-store', credentials:'omit', mode:'same-origin',
-      redirect:'error', referrerPolicy:'no-referrer',
+      redirect:'error', referrerPolicy:'same-origin', referrer: location.origin + '/',
     });
     if (reply.status === 401) save(null);
     return reply;

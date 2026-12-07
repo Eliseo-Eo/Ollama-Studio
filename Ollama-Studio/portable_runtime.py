@@ -20,6 +20,7 @@ import secrets
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -30,7 +31,7 @@ import urllib.request
 from urllib.parse import urlsplit
 
 from runtime_setup import extract_archive, local_api
-from engine_profile import engine_overrides
+from engine_profile import apply_profile, validate_available
 from local_session import local_launch_url
 from release_activation import active_code, installation_root
 from private_logs import open_log
@@ -159,58 +160,72 @@ class SecureRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def download_archive(info, target):
-    """Resume a pinned official asset and verify its SHA before extraction."""
+    """Resume against a single verified inode and validate its SHA before extraction."""
     target = Path(target)
-    if target.is_symlink():
-        raise PortableError('El archivo de descarga es un enlace; no se sobrescribe.')
-    expected = info['bytes']
-    offset = target.stat().st_size if target.is_file() else 0
-    if offset > expected:
-        target.unlink()
-        offset = 0
-    if offset == expected:
-        if sha256_file(target) == info['sha256']:
-            print('Se reutiliza la descarga oficial ya verificada.', flush=True)
-            return
-        target.unlink()
-        offset = 0
-    # Honor a configured HTTPS proxy. TLS and the pinned SHA-256 remain
-    # mandatory; proxy credentials are never printed or saved.
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler(), SecureRedirect())
-    headers = {'User-Agent': 'Ollama-Studio-Portable/' + VERSION, 'Accept': 'application/octet-stream'}
-    if offset:
-        headers['Range'] = 'bytes=' + str(offset) + '-'
-        print(f'Reanudando el paquete de Ollama desde {offset / 1e9:.2f} GB.', flush=True)
-    request = urllib.request.Request(info['url'], headers=headers)
-    print(f"Descargando Ollama {info['version']} ({expected / 1e9:.2f} GB). Solo se prepara esta carpeta.", flush=True)
-    digest, last_progress = hashlib.sha256(), -1
-    with opener.open(request, timeout=60) as response:
-        if response.status == 206 and offset:
-            content_range = response.headers.get('Content-Range', '')
-            if content_range != f'bytes {offset}-{expected - 1}/{expected}':
-                raise PortableError('El servidor devolvió un rango de descarga inesperado. No se instaló el paquete.')
-            with target.open('rb') as source:
-                for block in iter(lambda: source.read(1024 * 1024), b''):
+    try:
+        fd = os.open(target, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    except OSError as exc:
+        raise PortableError('No se pudo abrir el archivo privado de descarga sin seguir enlaces.') from exc
+    with os.fdopen(fd, 'r+b') as local:
+        before = os.fstat(fd)
+        if not stat.S_ISREG(before.st_mode) or before.st_uid != os.getuid() or before.st_nlink != 1:
+            raise PortableError('El archivo de descarga no es exclusivo de la instalación.')
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        def verify_path():
+            current = target.lstat()
+            if (current.st_dev, current.st_ino, current.st_nlink) != (before.st_dev, before.st_ino, 1):
+                raise PortableError('Cambió la ubicación de la descarga. Se conservaron los archivos para revisar.')
+
+        expected = info['bytes']
+        offset = before.st_size
+        digest = hashlib.sha256()
+        if offset == expected:
+            for block in iter(lambda: local.read(1024 * 1024), b''):
+                digest.update(block)
+            if digest.hexdigest() == info['sha256']:
+                verify_path()
+                print('Se reutiliza la descarga oficial ya verificada.', flush=True)
+                return
+        if offset >= expected:
+            local.seek(0)
+            local.truncate(0)
+            offset = 0
+            digest = hashlib.sha256()
+
+        # Honor a configured HTTPS proxy. TLS and the pinned SHA-256 remain mandatory.
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler(), SecureRedirect())
+        headers = {'User-Agent': 'Ollama-Studio-Portable/' + VERSION, 'Accept': 'application/octet-stream'}
+        if offset:
+            headers['Range'] = 'bytes=' + str(offset) + '-'
+            print(f'Reanudando el paquete de Ollama desde {offset / 1e9:.2f} GB.', flush=True)
+        request = urllib.request.Request(info['url'], headers=headers)
+        print(f"Descargando Ollama {info['version']} ({expected / 1e9:.2f} GB). Solo se prepara esta carpeta.", flush=True)
+        last_progress = -1
+        with opener.open(request, timeout=60) as response:
+            if response.status == 206 and offset:
+                content_range = response.headers.get('Content-Range', '')
+                if content_range != f'bytes {offset}-{expected - 1}/{expected}':
+                    raise PortableError('El servidor devolvió un rango de descarga inesperado. No se instaló el paquete.')
+                for block in iter(lambda: local.read(1024 * 1024), b''):
                     digest.update(block)
-            file_mode = 'ab'
-        elif response.status == 200:
-            # A server can ignore Range; restart cleanly instead of appending.
-            offset, file_mode = 0, 'wb'
-        else:
-            raise PortableError('Descarga de Ollama: HTTP ' + str(response.status))
-        length = response.headers.get('Content-Length')
-        if length is not None and int(length) != expected - offset:
-            raise PortableError('El tamaño de la descarga oficial no coincide con esta versión.')
-        received = offset
-        with target.open(file_mode) as output:
-            while True:
-                block = response.read(1024 * 1024)
-                if not block:
-                    break
+            elif response.status == 200:
+                # A server can ignore Range; restart cleanly instead of appending.
+                offset = 0
+            else:
+                raise PortableError('Descarga de Ollama: HTTP ' + str(response.status))
+            length = response.headers.get('Content-Length')
+            if length is not None and int(length) != expected - offset:
+                raise PortableError('El tamaño de la descarga oficial no coincide con esta versión.')
+            if offset == 0:
+                local.seek(0)
+                local.truncate(0)
+            received = offset
+            while block := response.read(1024 * 1024):
                 received += len(block)
                 if received > expected:
                     raise PortableError('La descarga supera el tamaño esperado.')
-                output.write(block)
+                local.write(block)
                 digest.update(block)
                 progress = int(received * 100 / expected)
                 if progress >= last_progress + 5:
@@ -218,13 +233,14 @@ def download_archive(info, target):
                     if os.environ.get('STUDIO_SETUP_PROGRESS') == '1':
                         print(f'STUDIO_DOWNLOAD {received} {expected}', flush=True)
                     last_progress = progress
-            output.flush()
-            os.fsync(output.fileno())
-    if received != expected:
-        raise PortableError('La descarga de Ollama quedó incompleta. Vuelve a iniciar para reanudarla; el paquete no se ejecutó.')
-    if digest.hexdigest() != info['sha256']:
-        target.unlink()
-        raise PortableError('El paquete de Ollama no coincide con su SHA-256 oficial; no se ejecutó ni instaló.')
+            local.flush()
+            os.fsync(fd)
+        if received != expected:
+            raise PortableError('La descarga de Ollama quedó incompleta. Vuelve a iniciar para reanudarla; el paquete no se ejecutó.')
+        verify_path()
+        if digest.hexdigest() != info['sha256']:
+            target.unlink()
+            raise PortableError('El paquete de Ollama no coincide con su SHA-256 oficial; no se ejecutó ni instaló.')
 
 
 def installed_ollama(paths, *, verify=True):
@@ -309,7 +325,7 @@ def child_environment(paths, port, *, ollama=False):
     # Runtime/library defaults must all write inside the installation.
     excluded = {'HTTP_PROXY', 'ALL_PROXY', 'http_proxy', 'all_proxy',
                 'PYTHONPATH', 'PYTHONHOME', 'LD_PRELOAD', 'LD_LIBRARY_PATH', 'BASH_ENV', 'ENV',
-                'SSLKEYLOGFILE', 'NODE_OPTIONS', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM',
+                'SSLKEYLOGFILE', 'PYTHONPYCACHEPREFIX', 'NODE_OPTIONS', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM',
                 'PHPRC', 'PHP_INI_SCAN_DIR'}
     env = {key: value for key, value in os.environ.items()
            if key not in excluded and not key.startswith(('OLLAMA_', 'CONDA_', 'MAMBA_'))}
@@ -343,7 +359,10 @@ def child_environment(paths, port, *, ollama=False):
         'npm_config_userconfig': str(paths['config'] / 'npmrc'),
     })
     if ollama:
-        env.update(engine_overrides(paths['config'] / 'engine-profile.json'))
+        # Filters set by a scheduler are part of Auto. OLLAMA_* unrelated to compute stay private.
+        if 'OLLAMA_VULKAN' in os.environ:
+            env['OLLAMA_VULKAN'] = os.environ['OLLAMA_VULKAN']
+        apply_profile(env, paths['config'] / 'engine-profile.json')
         for key in ('HTTPS_PROXY', 'https_proxy'):
             proxy = urlsplit(env.get(key, ''))
             if proxy.username or proxy.password:
@@ -733,6 +752,9 @@ class Supervisor:
     def start_ollama(self, requested_port=11435):
         port = choose_port(requested_port)
         env = child_environment(self.paths, port, ollama=True)
+        profile = apply_profile(env, self.paths['config'] / 'engine-profile.json')
+        validate_available(profile)
+        self.record['compute_profile'] = profile
         log_path = self.paths['logs'] / 'ollama.log'
         with open_log(log_path) as output:
             child = self.launch([str(self.paths['binary']), 'serve'], env, role='ollama', log=output)

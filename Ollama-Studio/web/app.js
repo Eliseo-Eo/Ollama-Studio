@@ -1507,7 +1507,7 @@
     try{
       const data=await api('/api/bootstrap');state.boot=data;loadPreferences();$('portableSettings').hidden=!data.portable;$('portableRootPath').textContent=data.portable_info?.root||'';state.project=data.project||null;applyHistory(data.history||data);state.options={...initialOptions};
       for(const key of Object.keys(initialOptions)){if(data.defaults?.[key]!==undefined)state.options[key]=data.defaults[key];if(localPrefs.options?.[key]!==undefined)state.options[key]=localPrefs.options[key];}
-      state.model=localPrefs.model||data.defaults?.model||'';$('versionLabel').textContent=`Versión ${data.version||'3'}`;updateScope();applySettings();renderHistory();setMode('agent');
+      state.model=localPrefs.model||data.defaults?.model||'';$('versionLabel').textContent=`Versión ${data.release||data.version||'3'}`;updateScope();applySettings();renderHistory();setMode('agent');
       const projectOnLaunch=state.project?.id;
       await refreshModels();refreshIntegrations();await restoreJob();
       if(state.project?.id!==projectOnLaunch)refreshConversations();

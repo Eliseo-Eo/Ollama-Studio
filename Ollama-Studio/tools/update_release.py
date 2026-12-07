@@ -1,18 +1,27 @@
 """Local, code-generation updates for installations with a compatible private runtime."""
 from __future__ import annotations
 
+import argparse
+import contextlib
 from datetime import datetime, timezone
 import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
 import re
-import shutil
 import stat
+import sys
+import threading
 import uuid
 import zipfile
 
-from release_activation import BASE, GENERATIONS, STATE, generation_path, release_state
+if __name__ == '__main__':
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from release_activation import GENERATION, GENERATIONS, STATE, generation_path, release_state
+
+ATTEMPT = 'preparacion.json'
+NEXT_SELECTOR = 'selector-pendiente.json'
 
 MAX_ENTRY = 32 * 1024 * 1024
 MAX_UNPACKED = 160 * 1024 * 1024
@@ -67,6 +76,13 @@ def archive_manifest(z):
         raise ValueError('Manifiesto de distribución inválido.')
     if z.read(found['VERSION']).decode().strip() != version:
         raise ValueError('La versión del paquete y la del manifiesto difieren.')
+    channel_entry = found.get('RELEASE_CHANNEL.txt')
+    if channel_entry is not None:
+        channel = z.read(channel_entry).decode('ascii').strip()
+        if not re.fullmatch(r'RC[1-9][0-9]{0,3}', channel) or manifest.get('release') != f'{version} {channel}':
+            raise ValueError('La identificación candidata difiere del manifiesto.')
+    elif 'release' in manifest:
+        raise ValueError('Falta el archivo de canal que declara el manifiesto.')
     entries = {}
     for record in manifest['files']:
         if not isinstance(record, dict) or not isinstance(record.get('path'), str):
@@ -104,7 +120,7 @@ def inspect_package(path):
         checksum = digest_stream(handle)
         with zipfile.ZipFile(handle) as z:
             manifest, _, _, size = archive_manifest(z)
-    return {'version': manifest['version'], 'sha256': checksum, 'bytes_instalados': size}
+    return {'version': manifest.get('release', manifest['version']), 'sha256': checksum, 'bytes_instalados': size}
 
 
 def sync_directory(path):
@@ -115,24 +131,106 @@ def sync_directory(path):
         os.close(fd)
 
 
+def update_directory(root):
+    from installation_identity import directory, mount_id
+    base = root / STATE.parent
+    folder = base / 'updates'
+    with directory(base) as private:
+        with contextlib.suppress(FileExistsError):
+            os.mkdir(folder.name, mode=0o700, dir_fd=private)
+        with directory(folder) as records:
+            meta = os.fstat(records)
+            if meta.st_uid != os.getuid() or meta.st_mode & 0o077 or mount_id(records) != mount_id(private):
+                raise ValueError('El diario de actualizaciones no está en una carpeta privada local.')
+        os.fsync(private)
+    return folder
+
+
+def write_private_json(path, value):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, 'w', encoding='utf-8') as out:
+        json.dump(value, out, ensure_ascii=False, sort_keys=True)
+        out.write('\n')
+        out.flush()
+        os.fsync(out.fileno())
+    sync_directory(path.parent)
+
+
 def publish(root, old, generation, checksum):
     state = {'schema': 1, 'active': generation, 'previous': old['active'],
              'revision': old['revision'] + 1, 'sha256': checksum,
              'published_at': datetime.now(timezone.utc).isoformat()}
     path = root / STATE
-    stage = path.parent / ('.update-' + uuid.uuid4().hex)
-    fd = os.open(stage, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    try:
-        with os.fdopen(fd, 'w', encoding='utf-8') as out:
-            json.dump(state, out, ensure_ascii=False, sort_keys=True)
-            out.write('\n')
-            out.flush()
-            os.fsync(out.fileno())
-        os.replace(stage, path)
-        sync_directory(path.parent)
-    finally:
-        stage.unlink(missing_ok=True)
+    stage = update_directory(root) / NEXT_SELECTOR
+    write_private_json(stage, state)
+    os.replace(stage, path)
+    sync_directory(path.parent)
+    sync_directory(stage.parent)
     return state
+
+
+def read_pending(folder):
+    from installation_identity import directory, _read_document
+    with directory(folder) as fd:
+        try:
+            return _read_document(fd, ATTEMPT, private=True)[0]
+        except FileNotFoundError:
+            return None
+
+
+def _recover_locked(root, identity):
+    from installation_identity import identity_tuple
+    from portable_uninstall import remove_owned_tree, validate_root
+    validate_root(root)
+    folder = update_directory(root)
+    state = release_state(root)
+    pending = read_pending(folder)
+    selector = folder / NEXT_SELECTOR
+    try:
+        meta = selector.lstat()
+    except FileNotFoundError:
+        pass
+    else:
+        if not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_mode & 0o077 or meta.st_nlink != 1:
+            raise ValueError('El selector temporal no pertenece a esta instalación.')
+        selector.unlink()
+    if pending is None:
+        return {'status': 'none', 'active': state['active']}
+    generation = pending.get('generation')
+    revision = pending.get('revision')
+    if (pending.get('schema') != 1 or pending.get('installation_id') != identity
+            or not isinstance(generation, str) or not GENERATION.fullmatch(generation)
+            or type(revision) is not int or revision < 0):
+        raise ValueError('El diario no corresponde a esta instalación. Se conservó el estado.')
+    stage = root / GENERATIONS / generation
+    if state['active'] == generation and state['revision'] == revision + 1:
+        actual = generation_path(root, generation).stat()
+        if list(identity_tuple(actual)) != pending.get('directory'):
+            raise ValueError('La generación publicada cambió de identidad.')
+        status = 'committed'
+    elif (state['revision'] == revision and state['active'] == pending.get('active')
+          and generation != state.get('previous')):
+        if os.path.lexists(stage):
+            actual = generation_path(root, generation).stat()
+            if list(identity_tuple(actual)) != pending.get('directory'):
+                raise ValueError('La generación incompleta cambió de identidad. Se conservó.')
+            remove_owned_tree(stage)
+            sync_directory(stage.parent)
+        status = 'discarded'
+    else:
+        raise ValueError('El diario y el selector discrepan. Se conservaron las generaciones.')
+    (folder / ATTEMPT).unlink()
+    sync_directory(folder)
+    return {'status': status, 'active': state['active']}
+
+
+def recover_pending(root):
+    from installation_identity import read_installation
+    from portable_runtime import FolderLock, layout
+    root = Path(root)
+    read_installation(root)
+    with FolderLock(layout(root, create=False)):
+        return _recover_locked(root, read_installation(root)['installation_id'])
 
 
 def same_runtime(z, found, active):
@@ -142,14 +240,15 @@ def same_runtime(z, found, active):
 
 
 def apply_package(root, path, expected, *, verify, report, cancel):
-    from installation_identity import read_installation
+    from installation_identity import identity_tuple, read_installation
     from portable_runtime import FolderLock, layout
     root = Path(root)
     read_installation(root)
     if not isinstance(expected, str) or not re.fullmatch(r'[0-9a-f]{64}', expected):
         raise ValueError('Revisa la huella SHA-256 antes de confirmar la actualización.')
     with FolderLock(layout(root, create=False)):
-        read_installation(root)
+        identity = read_installation(root)['installation_id']
+        _recover_locked(root, identity)
         old = release_state(root)
         active = generation_path(root, old['active'])
         with authorized_archive(path) as handle:
@@ -172,6 +271,16 @@ def apply_package(root, path, expected, *, verify, report, cancel):
                 generation = 'gen-' + uuid.uuid4().hex
                 stage = parent / generation
                 stage.mkdir(mode=0o700)
+                try:
+                    sync_directory(parent)
+                    write_private_json(update_directory(root) / ATTEMPT, {
+                        'schema': 1, 'installation_id': identity, 'generation': generation,
+                        'revision': old['revision'], 'active': old['active'],
+                        'directory': list(identity_tuple(stage.stat())),
+                    })
+                except BaseException:
+                    stage.rmdir()
+                    raise
                 try:
                     report('Verificando archivos y preparando la generación')
                     for name, entry in entries.items():
@@ -202,9 +311,8 @@ def apply_package(root, path, expected, *, verify, report, cancel):
                     report('Activando la generación de forma atómica')
                     return publish(root, old, generation, expected)
                 finally:
-                    # A crash can leave an unpublished generation; it is never launched.
-                    if release_state(root)['active'] != generation:
-                        shutil.rmtree(stage)
+                    # A subsequent command replays the same decision after an abrupt exit.
+                    _recover_locked(root, identity)
 
 
 def rollback(root, *, verify, report, cancel):
@@ -213,13 +321,58 @@ def rollback(root, *, verify, report, cancel):
     root = Path(root)
     read_installation(root)
     with FolderLock(layout(root, create=False)):
-        read_installation(root)
+        identity = read_installation(root)['installation_id']
+        _recover_locked(root, identity)
         old = release_state(root)
         previous = old['previous']
         if previous is None:
             raise ValueError('No hay una generación anterior comprobable.')
+        from installation_identity import _verify_distribution, _read_document, directory
+        previous_code = generation_path(root, previous)
         report('Validando la generación anterior')
-        verify(generation_path(root, previous), root)
+        with directory(previous_code) as fd:
+            previous_manifest, _ = _read_document(fd, MANIFEST)
+        _verify_distribution(previous_code, previous_manifest)
+        verify(previous_code, root)
         if cancel.is_set():
             raise InterruptedError('La reversión se canceló antes de publicar.')
         return publish(root, old, previous, None)
+
+
+def main():
+    from portable_runtime import installed_ollama, layout
+    from tools.release_health import validate_release
+
+    parser = argparse.ArgumentParser(description='Mantenimiento de generaciones de una instalación registrada.')
+    parser.add_argument('--root', required=True, type=Path)
+    sub = parser.add_subparsers(dest='operation', required=True)
+    install = sub.add_parser('apply')
+    install.add_argument('package')
+    install.add_argument('sha256')
+    sub.add_parser('rollback')
+    sub.add_parser('recover')
+    args = parser.parse_args()
+    cancel = threading.Event()
+
+    def verify(code, root):
+        return validate_release(code, root, engine=installed_ollama(layout(root, create=False)), cancel=cancel)
+
+    def report(message):
+        print(message, file=sys.stderr)
+
+    try:
+        if args.operation == 'recover':
+            result = recover_pending(args.root)
+        elif args.operation == 'apply':
+            result = apply_package(args.root, args.package, args.sha256, verify=verify, report=report, cancel=cancel)
+        else:
+            result = rollback(args.root, verify=verify, report=report, cancel=cancel)
+        print(json.dumps(result, ensure_ascii=False))
+        return 0
+    except (OSError, ValueError, zipfile.BadZipFile) as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

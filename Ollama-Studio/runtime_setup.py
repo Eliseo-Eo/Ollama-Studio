@@ -162,7 +162,7 @@ def extract_archive(stream, destination, *, byte_limit=MAX_UNPACKED):
     for target, name, symbolic, resolved in links:
         if symbolic:
             try:
-                if not target.resolve().is_relative_to(root.resolve()):
+                if not target.resolve(strict=True).is_relative_to(root.resolve(strict=True)):
                     raise ValueError('Una cadena de enlaces sale de la instalación.')
             except RuntimeError:
                 raise ValueError('La instalación contiene un ciclo de enlaces.') from None

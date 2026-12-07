@@ -12,7 +12,7 @@ import shutil
 import stat
 import tempfile
 
-from release_activation import active_code, release_state
+from release_activation import active_code, release_label, release_state
 
 
 def recognized(root):
@@ -141,6 +141,7 @@ def inventory(target):
     code = active_code(target) if recognized(target) else None
     state = release_state(target) if code else {'active': BASE, 'previous': None}
     return {'target': str(target), 'version': (code/'VERSION').read_text().strip() if code else None,
+            'release': release_label(code) if code else None,
             'identity_kind': kind, 'generation': state['active'],
             'rollback_available': state['previous'] is not None, 'volume_bytes': usage.total,
             'components': components, 'installed_models': [item['tag'] for item in models],
@@ -222,14 +223,16 @@ def unload_model(target, tag, cancel):
 
 
 CATEGORY_DIRS = {
-    'env': ('env', 'mamba', 'bin'), 'engine': ('ollama',), 'models': ('models',),
+    'settings': ('data/config.json', 'config'),
+    'env': ('env', 'mamba', 'bin', 'cache/conda'), 'engine': ('ollama',), 'models': ('models',),
     'conversations': ('data/conversations',), 'attachments': ('data/attachments',),
     'cache': ('cache',), 'downloads': ('downloads',), 'logs': ('logs',),
     'tmp': ('tmp',), 'trash': ('data/trash',), 'backups': ('data/backups',),
     'generations': ('generations',), 'data': ('data', 'home', 'config', 'run', 'xdg-runtime'),
 }
 CLEANABLE = {'cache': 'cache', 'downloads': 'downloads', 'logs': 'logs', 'tmp': 'tmp',
-             'trash': 'data/trash', 'conversations': 'data/conversations'}
+             'trash': 'data/trash', 'conversations': 'data/conversations',
+             'attachments': 'data/attachments', 'backups': 'data/backups'}
 
 
 def storage_category(path):
@@ -304,6 +307,9 @@ def clean_storage(target, what):
             elif what == 'environment_backups':
                 selected = list(base.glob('env-before-*'))
             elif what == 'old_generations':
+                from tools.update_release import _recover_locked
+                from installation_identity import read_installation
+                _recover_locked(root, read_installation(root)['installation_id'])
                 state = release_state(root)
                 selected = [p for p in (base/'generations').glob('gen-*')
                             if p.name not in {state['active'], state['previous']}]

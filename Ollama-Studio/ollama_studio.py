@@ -41,11 +41,11 @@ from studio_history import ConversationIndex
 from generation_metrics import GenerationMetrics
 from research_routing import infer_news_research, is_greeting
 from web_tools import WebTools
-from release_activation import installation_root
+from release_activation import installation_root, release_label
 from portable_features import ModelDownloads, portable_info
 from portable_migration import migrate_portable_state
 from studio_preferences import validate_preferences
-from local_session import HEADER, LOGIN_MESSAGE, LOGIN_PATH, REVOKE_PATH, SessionStore, local_origin, read_login_code
+from local_session import HEADER, LOGIN_MESSAGE, LOGIN_PATH, REVOKE_PATH, SessionStore, local_origin, read_login_code, request_length
 
 ROOT = Path(__file__).resolve().parent
 INSTALL_ROOT = installation_root(ROOT)
@@ -311,7 +311,7 @@ class App(DesktopFeatures, StudioFeatures):
         except ValueError:
             project = None
         history = self.conversation_page(project=project['id'] if project else None)
-        return {'version': VERSION, 'portable': self.portable['enabled'], 'portable_info': self.portable, 'project': project, 'projects': self.config['projects'], 'home': str(user_home()), 'preferences': self.preferences(), 'desktop': self.desktop, 'documents': self.documents, 'defaults': {**DEFAULTS, **self.config.get('defaults', {})}, 'capabilities': {'isolated_tests': self.tests_available(), 'pdf': bool(shutil.which('pdftotext')), 'ocr': bool(shutil.which('tesseract')), 'web': True, 'project_import': True, 'change_detection': True, 'export_formats': ['txt','md','docx','pdf','xlsx','csv'], 'restore': True, 'selected_files': True}, 'conversations': history['conversations'], 'history': history, 'active_job': self.active_job}
+        return {'version': VERSION, 'release': release_label(ROOT), 'portable': self.portable['enabled'], 'portable_info': self.portable, 'project': project, 'projects': self.config['projects'], 'home': str(user_home()), 'preferences': self.preferences(), 'desktop': self.desktop, 'documents': self.documents, 'defaults': {**DEFAULTS, **self.config.get('defaults', {})}, 'capabilities': {'isolated_tests': self.tests_available(), 'pdf': bool(shutil.which('pdftotext')), 'ocr': bool(shutil.which('tesseract')), 'web': True, 'project_import': True, 'change_detection': True, 'export_formats': ['txt','md','docx','pdf','xlsx','csv'], 'restore': True, 'selected_files': True}, 'conversations': history['conversations'], 'history': history, 'active_job': self.active_job}
 
     def tests_available(self):
         if self.test_capability is not None:
@@ -1001,7 +1001,11 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
                 self.close_connection = True
                 return self.fail('Se requiere JSON.', 415)
-            length = int(self.headers.get('Content-Length', '0'))
+            try:
+                length = request_length(self.headers)
+            except ValueError as exc:
+                self.close_connection = True
+                return self.fail(exc, 400)
             if length <= 0 or length > MAX_BODY:
                 self.close_connection = True
                 return self.fail('La solicitud está vacía o supera 15 MiB.', 413)
@@ -1018,7 +1022,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError('Prepara una instalación dedicada antes de usar Mantenimiento.')
                 env = {k:v for k,v in os.environ.items()
                        if k not in {'STUDIO_INSTANCE_TOKEN', 'STUDIO_PORTABLE_ROOT', 'STUDIO_PORTABLE_OLLAMA'}}
-                subprocess.Popen(['/bin/bash', str(INSTALL_ROOT/'ABRIR_INSTALADOR.sh')], cwd='/',
+                subprocess.Popen(['/bin/bash', str(ROOT/'ABRIR_INSTALADOR.sh')], cwd='/',
                                  env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                  stderr=subprocess.DEVNULL, start_new_session=True)
                 return self.send_data({'ok': True}, code=202)

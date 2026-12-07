@@ -2,6 +2,10 @@
 set -euo pipefail
 umask 077
 STUDIO_DIR="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+CODE_DIR=$STUDIO_DIR
+if [[ ${CODE_DIR##*/} =~ ^gen-[0-9a-f]{32}$ && $CODE_DIR == */.portable/generations/* ]]; then
+  STUDIO_DIR=${CODE_DIR%/.portable/generations/*}
+fi
 CHECK=false
 FORCE_BOOTSTRAP=false
 for argument in "$@"; do
@@ -40,7 +44,7 @@ run_setup() {
       XDG_CACHE_HOME="$scratch/cache" XDG_CONFIG_HOME="$scratch/config" \
       XDG_DATA_HOME="$scratch/data" XDG_STATE_HOME="$scratch/state" XDG_RUNTIME_DIR="$scratch/runtime" \
       "$2" -I -B "$3"
-  ' studio-setup "$scratch" "$1" "$STUDIO_DIR/tools/setup_server.py" "${STUDIO_USER_HOME:-$HOME}" "${XDG_RUNTIME_DIR:-}"
+  ' studio-setup "$scratch" "$1" "$CODE_DIR/tools/setup_server.py" "${STUDIO_USER_HOME:-$HOME}" "${XDG_RUNTIME_DIR:-}"
 }
 if [[ $FORCE_BOOTSTRAP == false ]]; then
   for python in "$STUDIO_DIR/.portable/env/bin/python" /usr/bin/python3 /usr/local/bin/python3; do
@@ -53,12 +57,12 @@ if [[ $FORCE_BOOTSTRAP == false ]]; then
 fi
 
 case "$(uname -m)" in
-  x86_64) asset=micromamba-linux-64; expected=701f39c06f8e6a670a0e186c8479b9e5c0502a2f0cda6cef65d83bdd2875e8bd ;;
-  aarch64|arm64) asset=micromamba-linux-aarch64; expected=3bb56786e21b9b24024f599fe9185b4a59dc3f9f59937a42311ee583adbbb23c ;;
+  x86_64) platform=linux-64; asset=micromamba-linux-64; expected=701f39c06f8e6a670a0e186c8479b9e5c0502a2f0cda6cef65d83bdd2875e8bd ;;
+  aarch64|arm64) platform=linux-aarch64; asset=micromamba-linux-aarch64; expected=3bb56786e21b9b24024f599fe9185b4a59dc3f9f59937a42311ee583adbbb23c ;;
   *) printf '%s\n' 'Usa una edición compatible con la arquitectura de este equipo.' >&2; exit 2 ;;
 esac
-manager="$STUDIO_DIR/bootstrap/$asset"
-[[ -x $manager && ! -L $manager && ! -L "$STUDIO_DIR/bootstrap" ]] || exit 2
+manager="$CODE_DIR/bootstrap/$asset"
+[[ -x $manager && ! -L $manager && ! -L "$CODE_DIR/bootstrap" ]] || exit 2
 hash=$(sha256sum -- "$manager")
 [[ ${hash%% *} == "$expected" ]] || { printf '%s\n' 'Falló la huella del gestor de instalación.' >&2; exit 2; }
 if [[ -z ${scratch:-} ]]; then
@@ -67,12 +71,21 @@ if [[ -z ${scratch:-} ]]; then
   mkdir -m 700 -- "$scratch/home" "$scratch/tmp" "$scratch/runtime"
 fi
 printf '%s\n' 'Preparando temporalmente el intérprete del instalador web. El destino se elegirá en el navegador.'
+lock="$CODE_DIR/bootstrap/locks/$platform-launcher-lock.yml"
+packages=(--override-channels --channel https://conda.anaconda.org/conda-forge --strict-channel-priority python=3.12)
+if [[ -f $lock && ! -L $lock && ! -L "$CODE_DIR/bootstrap/locks" ]]; then
+  packages=(--file "$lock")
+elif [[ -f "$CODE_DIR/RELEASE_CHANNEL.txt" ]]; then
+  printf '%s\n' 'Falta el candado del intérprete del instalador.' >&2
+  exit 2
+fi
 env -u PYTHONHOME -u PYTHONPATH -u LD_LIBRARY_PATH -u LD_PRELOAD \
+  -u SSLKEYLOGFILE -u CONDA_SSL_VERIFY -u MAMBA_SSL_VERIFY -u PYTHONPYCACHEPREFIX -u CONDARC -u MAMBARC \
   HOME="$scratch/home" XDG_CACHE_HOME="$scratch/cache" XDG_CONFIG_HOME="$scratch/config" \
   XDG_DATA_HOME="$scratch/data" XDG_STATE_HOME="$scratch/state" XDG_RUNTIME_DIR="$scratch/runtime" TMPDIR="$scratch/tmp" \
   "$manager" --no-rc create --yes --no-shortcuts --root-prefix "$scratch/mamba" \
-  --prefix "$scratch/python" --override-channels --channel https://conda.anaconda.org/conda-forge \
-  --strict-channel-priority python=3.12
+  --prefix "$scratch/python" "${packages[@]}"
+
 if [[ $CHECK == true ]]; then
   "$scratch/python/bin/python" -I -B -c 'import http.server; print("Intérprete temporal comprobado.")'
 else
