@@ -11,7 +11,7 @@ En terminal usa `bash INSTALAR.sh --destino /ruta/padre [--sin-motor] [--ocr] [-
 ## Mantenimiento, actualización y traslado
 
 - **Reparar.** Detén Studio y ejecuta Reparar componentes. Se comprueba Python y los opcionales del perfil. Restaurar archivos de la aplicación requiere un ZIP verificado y compatible.
-- **Actualizar o revertir.** Detén Studio y revisa el ZIP local desde el asistente de RC3. Compara su SHA-256 con la publicación por un canal confiable. El asistente comprueba la compatibilidad del destino y, antes de activar, verifica la salud del candidato. Los datos conservan su ubicación. Consulta el recorrido para RC2 y la migración entre contratos en [Actualización RC3](docs/ACTUALIZACION_RC3.md).
+- **Actualizar o revertir.** Detén Studio y revisa el ZIP local desde el asistente de la distribución nueva. Compara su SHA-256 con la publicación por un canal confiable. El asistente comprueba la compatibilidad del destino y, antes de activar, verifica la salud del candidato. Los datos conservan su ubicación. Consulta el recorrido para RC2 y la migración entre contratos en [Actualización RC3](docs/ACTUALIZACION_RC3.md).
 - **Migrar 3.8.1.** Detén la copia anterior. Elige un destino nuevo e indica la ruta de la 3.8.1 preparada. El asistente copia datos, proyectos internos y modelos, conservando el origen. No vuelve a descargar los modelos transferidos. Prevé espacio para dos copias si el volumen no permite clonación por bloques.
 - **Mover.** Si cambió el prefijo exacto de Conda, prepara el entorno con Internet en la nueva ruta. En una copia registrada, el cambio de ubicación invalida la autorización destructiva; conserva la copia original y migra sus datos o solicita reparación de identidad antes de intentar eliminarla.
 - **Diagnóstico.** El asistente puede exportar su inventario de capacidades sin sesión, conversaciones ni contenido de proyectos. La API directa de Ollama sigue siendo una API loopback con su propio alcance de seguridad.
@@ -55,3 +55,8 @@ En un servidor sin escritorio: `bash INICIAR.sh --no-open --no-model`. La aplica
 Consulta `.portable/install-manifest.json`, `.portable/logs/` y `bash DIAGNOSTICO.sh`. El cierre utiliza identidades de los procesos y un identificador de esta instancia.
 
 Para eliminar utiliza `bash DESINSTALAR.sh`; consulta [DESINSTALACION.md](DESINSTALACION.md). El desinstalador funciona sin red y tiene una alternativa Bash si el Python privado falta o está dañado.
+
+
+## Actualización desde 3.8.2 RC3
+
+Usa la distribución 3.9.0 RC1 y selecciona la copia registrada en Mantenimiento. Coteja el SHA-256 del ZIP antes de activar. La base y las generaciones comparten el prefijo verificado. El perfil de cómputo conserva una proyección que RC3 puede abrir al revertir. La opción experimental de reparto se aplica en 3.9.0. Los benchmarks guardados están dentro de los datos privados y pueden retirarse en Limpieza.

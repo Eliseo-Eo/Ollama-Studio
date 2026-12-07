@@ -1,5 +1,13 @@
 # Arquitectura de Ollama Studio
 
+## Cómputo en 3.9.0
+
+El supervisor conserva el bloqueo de ciclo de vida mientras Studio está activo. El servidor le solicita perfiles validados mediante un canal Unix privado heredado. Cada motor recibe un identificador privado de generación de proceso. El reinicio usa su identidad temporal, comprueba la versión y se publica después de confirmar el puerto propio. El servidor vuelve a confirmar la identidad tras abrir la conexión, antes de enviar solicitudes del usuario.
+
+La operación de cómputo reserva el motor y espera inferencia, pruebas y descargas. Los benchmarks reservan además el motor frente al selector de modelos en terminal y restauran la configuración estable. El diario del perfil liga su proyección compatible con RC3 mediante una huella. Una publicación interrumpida conserva el último perfil confirmado.
+
+Un monitor compartido recoge lecturas acotadas bajo demanda. La atribución compara los PID y su identidad temporal con los procesos informados por NVIDIA. Un observador activo durante inferencia usa la misma caché y conserva únicamente máximos y recuentos. [Hardware](HARDWARE_390.md) · [Benchmarks](BENCHMARKS_390.md)
+
 ## Contratos de 3.8.2
 
 La distribución canónica verifica el manifiesto antes de publicar una raíz con identidad. Los planes de retirada comprueban la identidad y la propiedad en la ejecución. El selector de generación reside en el árbol privado y cambia atómicamente después de la verificación de salud. El entorno y los datos conservan su prefijo. La migración de 3.8.1 es explícita hacia una instalación nueva.

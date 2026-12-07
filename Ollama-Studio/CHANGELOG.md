@@ -1,5 +1,12 @@
 # Cambios
 
+## 3.9.0 RC1 · Cómputo, modelos y rendimiento
+
+- Selector NVIDIA por UUID y CPU, perfiles persistentes y reinicio del motor privado con recuperación.
+- Telemetría de PCIe, GPU por proceso, CPU, memoria, SWAP y discos.
+- Inventario de modelos con información del motor, catálogo consultable y recomendaciones según el perfil.
+- Tiempos y tokens por llamada y benchmarks fríos o calientes exportables.
+
 ## 3.8.2 RC3 · Compatibilidad del entorno durante el mantenimiento
 
 - La revisión del ZIP, la actualización y la reversión contrastan los candados de Conda y PyPI, las referencias del motor y el entorno privado registrado.

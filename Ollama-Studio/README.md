@@ -1,6 +1,6 @@
-# Ollama Studio 3.8
+# Ollama Studio 3.9.0 RC1
 
-## Empezar con 3.8.2
+## Empezar con 3.9.0 RC1
 
 En Linux con glibc, extrae el ZIP y abre `ABRIR_INSTALADOR.sh` con tu usuario. El asistente elige una carpeta padre y prepara una subcarpeta exclusiva llamada `Ollama-Studio`. Si el escritorio no abre un script con doble clic, ejecuta `bash ABRIR_INSTALADOR.sh`. El arranque ordinario de una copia preparada es `bash INICIAR.sh`. En terminal se puede crear una copia dedicada con `bash INSTALAR.sh --destino /ruta/padre`.
 
@@ -11,6 +11,12 @@ La opción Mantenimiento en la instalación dedicada permite verificar, reparar,
 **Tu espacio de trabajo para conversar, analizar documentos, investigar y trabajar con archivos.**
 
 Esta edición utiliza una carpeta principal llamada **Ollama-Studio**. Su Python, dependencias, Ollama privado, modelos, conversaciones, preferencias y cachés se guardan dentro. El proyecto inicial también se crea ahí. No necesita Python, Ollama ni Conda previamente instalados y no instala un servicio del sistema.
+
+## Cómputo y rendimiento
+
+Abre «Modelos y equipo» para elegir Automático, Solo CPU, una o varias NVIDIA o todas las compatibles. «Aplicar configuración» espera a las tareas de Studio y reinicia únicamente el motor privado. Recursos muestra el estado del equipo y los procesos atribuibles. Benchmarks compara perfiles con el mismo digest y exporta sus resultados. [Hardware](docs/HARDWARE_390.md) · [Modelos](docs/MODELOS_390.md) · [Benchmarks](docs/BENCHMARKS_390.md)
+
+La candidata para Linux x86_64 conserva el mismo motor y candados que 3.8.2 RC3. El dictamen físico de varias GPU requiere un equipo con esa configuración. [Instalación y regreso a la generación previa](INSTALACION.md)
 
 ## Empezar
 
@@ -138,7 +144,7 @@ No uses `sudo` para iniciar o instalar Studio. La instalación privada no modifi
 
 ## Actualización y migración
 
-Detén Studio y exporta un respaldo desde Mantenimiento. Para actualizar una RC2 registrada, abre el asistente de la distribución RC3, selecciona la raíz instalada y revisa el ZIP. Si el destino usa un contrato de dependencias distinto, prepara una instalación en otra carpeta y restaura los datos desde el respaldo. Para una copia 3.8.1 preparada, usa el recorrido de migración de [Instalación privada](INSTALACION.md).
+Detén Studio y exporta un respaldo desde Mantenimiento. Para actualizar una RC2 o RC3 registrada, abre el asistente de la distribución 3.9.0, selecciona la raíz instalada y revisa el ZIP. Si el destino usa un contrato de dependencias distinto, prepara una instalación en otra carpeta y restaura los datos desde el respaldo. Para una copia 3.8.1 preparada, usa el recorrido de migración de [Instalación privada](INSTALACION.md).
 
 La guía de [actualización RC3](docs/ACTUALIZACION_RC3.md) explica el cotejo de la huella, la reversión y la verificación Ed25519 independiente.
 
