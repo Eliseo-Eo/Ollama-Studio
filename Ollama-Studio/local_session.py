@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import contextmanager
+import errno
 from dataclasses import dataclass
 import hashlib
 import json
@@ -178,6 +179,32 @@ class SessionStore:
             finally:
                 stopped.set()
                 worker.join(timeout=1)
+
+
+_setup_leases = set()
+
+
+@contextmanager
+def setup_lease(root, *, allow_current=False):
+    """Exclusive lifetime of the maintenance assistant or terminal removal for a root."""
+    location = os.fsencode(os.path.realpath(root))
+    address = f'\0ollama-studio-setup-{os.geteuid()}-{hashlib.sha256(location).hexdigest()}'
+    identity = (os.getpid(), address)
+    if allow_current and identity in _setup_leases:
+        yield
+        return
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as lock:
+        try:
+            lock.bind(address)
+        except OSError as exc:
+            if exc.errno != errno.EADDRINUSE:
+                raise
+            raise ValueError('Esta copia ya tiene un asistente de mantenimiento. Ciérralo o termina la operación allí.') from exc
+        _setup_leases.add(identity)
+        try:
+            yield
+        finally:
+            _setup_leases.remove(identity)
 
 
 def socket_address(port):

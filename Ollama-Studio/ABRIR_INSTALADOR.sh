@@ -36,14 +36,25 @@ run_setup() {
     cd -- "$scratch"
     cleanup() { rm -rf --one-file-system -- "$scratch"; }
     trap cleanup EXIT
-    trap "exit 130" INT
-    trap "exit 143" TERM
+    worker=""
+    stop_worker() {
+      trap "" INT TERM
+      if [[ -n $worker ]]; then
+        kill -TERM "$worker" 2>/dev/null || true
+        wait "$worker" || true
+      fi
+      exit "$1"
+    }
+    trap "stop_worker 130" INT
+    trap "stop_worker 143" TERM
     env -u PYTHONHOME -u PYTHONPATH \
       "STUDIO_USER_HOME=$4" "STUDIO_DESKTOP_RUNTIME=$5" \
       HOME="$scratch/home" TMPDIR="$scratch/tmp" TMP="$scratch/tmp" TEMP="$scratch/tmp" \
       XDG_CACHE_HOME="$scratch/cache" XDG_CONFIG_HOME="$scratch/config" \
       XDG_DATA_HOME="$scratch/data" XDG_STATE_HOME="$scratch/state" XDG_RUNTIME_DIR="$scratch/runtime" \
-      "$2" -I -B "$3"
+      "$2" -I -B "$3" &
+    worker=$!
+    wait "$worker"
   ' studio-setup "$scratch" "$1" "$CODE_DIR/tools/setup_server.py" "${STUDIO_USER_HOME:-$HOME}" "${XDG_RUNTIME_DIR:-}"
 }
 if [[ $FORCE_BOOTSTRAP == false ]]; then

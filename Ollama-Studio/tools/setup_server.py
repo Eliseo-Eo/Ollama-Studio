@@ -19,7 +19,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT/'tools'), str(ROOT)]
-from local_session import HEADER, LOGIN_PATH, REVOKE_PATH, SessionStore, local_origin, read_login_code, request_length
+from local_session import HEADER, LOGIN_PATH, REVOKE_PATH, SessionStore, local_origin, read_login_code, request_length, setup_lease
 from installation_identity import classify, read_installation
 from private_logs import open_log
 from portable_uninstall import UninstallPlans
@@ -489,18 +489,27 @@ def main():
     root = installation_root(ROOT)
     if root != ROOT and (classify(root) not in {'dedicated','adopted'} or active_code(root) != ROOT):
         raise SystemExit('Abre Mantenimiento desde la generación activa de Studio.')
-    with SetupServer(root=root, assets=ROOT) as server:
-        print(f'Instalador de Ollama Studio\n{server.origin}', flush=True)
-        try:
-            with server.sessions.local_access(server.origin):
-                threading.Thread(target=lambda: server.open_browser(server.sessions.launch_url(server.origin)), daemon=True).start()
-                server.serve_forever()
-        except KeyboardInterrupt:
-            with contextlib.suppress(ValueError):
-                server.request_cancel()
-            while server.snapshot()['status'] == 'running':
-                threading.Event().wait(.25)
+    def interrupt(_signal, _frame):
+        raise KeyboardInterrupt()
+
+    signal.signal(signal.SIGTERM, interrupt)
+    try:
+        with setup_lease(root), SetupServer(root=root, assets=ROOT) as server:
+            print(f'Instalador de Ollama Studio\n{server.origin}', flush=True)
+            try:
+                with server.sessions.local_access(server.origin):
+                    threading.Thread(target=lambda: server.open_browser(server.sessions.launch_url(server.origin)), daemon=True).start()
+                    server.serve_forever()
+            except KeyboardInterrupt:
+                with contextlib.suppress(ValueError):
+                    server.request_cancel()
+                while server.snapshot()['status'] == 'running':
+                    threading.Event().wait(.25)
+    except (OSError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    return 0
 
 
 if __name__ == '__main__':
-    main()
+    raise SystemExit(main())

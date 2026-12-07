@@ -13,8 +13,8 @@
     },
     {
       "path": "ABRIR_INSTALADOR.sh",
-      "bytes": 4418,
-      "sha256": "54cbbdfb1705ce224eef38b156db273ea0f96d2e1e3700eb2dd4b500032a7604",
+      "bytes": 4667,
+      "sha256": "add9eb775c8378f3c48b2435a13b22575b25938585a729d78be46c4e4315fc6e",
       "mode": "0o755"
     },
     {
@@ -229,8 +229,8 @@
     },
     {
       "path": "local_session.py",
-      "bytes": 8399,
-      "sha256": "bc24ca21fe928f46c8faf4db219472d1c568542d0961d41ebe6d72eb09aea2e8",
+      "bytes": 9325,
+      "sha256": "0e0c69d1d02cbc85da07fdc5c89c92b3987a7baaa91caefc2bf30a5523e01f64",
       "mode": "0o644"
     },
     {
@@ -301,8 +301,8 @@
     },
     {
       "path": "portable_uninstall.py",
-      "bytes": 39511,
-      "sha256": "a05ffe8d07165fc7844a69ba726661d38a144f1634b36b032e71dd5cc01e9553",
+      "bytes": 39646,
+      "sha256": "362e699e96131f407362c6ab196b8a8c041f83a5ccfc87501771ac36e1de5ad8",
       "mode": "0o644"
     },
     {
@@ -792,6 +792,12 @@
       "mode": "0o644"
     },
     {
+      "path": "tests/test_setup_lease382rc2.py",
+      "bytes": 2348,
+      "sha256": "10908a1456dd18507bb4c5ac78b928788ae6ea19be8bfd6a38b8b7c383fd958d",
+      "mode": "0o644"
+    },
+    {
       "path": "tests/test_setup_server.py",
       "bytes": 6232,
       "sha256": "ee233f5cc3afcf43cf71cf9d5f520f241fefd858d84ab09c630f33628ad2d951",
@@ -871,8 +877,8 @@
     },
     {
       "path": "tools/setup_server.py",
-      "bytes": 28685,
-      "sha256": "72d684de04cc09497158d865db6eb84fccd407e8eb121f2d96550a2b17d32ec3",
+      "bytes": 29016,
+      "sha256": "20fab1ef7c61edf0535e925180c672e971ed484aae28a24a115eeb0a2c4aa388",
       "mode": "0o644"
     },
     {

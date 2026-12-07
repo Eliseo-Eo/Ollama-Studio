@@ -24,6 +24,7 @@ from urllib.parse import urlsplit
 from installation_identity import (DIRECTORY, GUARD_NAME, IDENTITY_NAME, PLAN_NAME, IdentityError,
                                    _protected_path, _read_document, _stat_at, directory, identity_tuple, mount_id, read_open_installation,
                                    root_descriptors)
+from local_session import setup_lease
 from portable_runtime import (APP_ROOT, PortableError, _owned_command, identity_matches, layout,
                               owned_process_records, process_identity, process_listens, terminate_owned_processes)
 
@@ -634,7 +635,7 @@ def _uninstall(root, proposal, *, keep_projects):
     root = Path(root)
     target = root / '.portable' if keep_projects else root
     try:
-        with root_descriptors(root) as (parent, fd):
+        with setup_lease(root, allow_current=True), root_descriptors(root) as (parent, fd):
             before = _snapshot(root, parent, fd)
             if (proposal.get('installation_id') != before.record['installation_id']
                     or proposal.get('generation') != before.record['generation'] or proposal.get('anchor') != before.anchor):
@@ -681,7 +682,9 @@ def _uninstall(root, proposal, *, keep_projects):
                         absent = True
                     else:
                         absent = False
-    except (IdentityError, OSError) as exc:
+    except (ValueError, OSError) as exc:
+        if isinstance(exc, PortableError):
+            raise
         raise PortableError(str(exc)) from exc
     still_listening = [port for port in ports if _listens(port)]
     alive = running_with_root_marker(root)
