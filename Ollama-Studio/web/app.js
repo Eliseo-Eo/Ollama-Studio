@@ -14,6 +14,8 @@
   const mobileMenu = window.matchMedia('(max-width:800px)');
   const dialogInvokers = new WeakMap();
   const initialOptions = {temperature:0.2,num_ctx:4096,num_predict:2048,think:'off',protocol:'auto',max_steps:24,allow_tests:false};
+  const optionalGeneration={optionTopP:'top_p',optionTopK:'top_k',optionRepeat:'repeat_penalty',optionSeed:'seed',optionThreads:'num_thread',optionKeepAlive:'keep_alive_seconds'};
+  const monitorPrefs=()=>({interval:[0,1,3,5].includes(localPrefs.monitor_interval)?localPrefs.monitor_interval:3,history:localPrefs.monitor_history!==false});
   const initialResearch = {kind:'news',count:5,period:'today',timezone:'America/Mexico_City',export_formats:[]};
   const researchPeriods = {today:'Hoy',week:'Últimos 7 días',month:'Últimos 30 días',any:'Sin restricción de fecha'};
   const state = {
@@ -645,6 +647,16 @@
     card('Primer texto del servidor',metricTime(m.first_text_ms),'Tiempo de la tarea hasta el primer fragmento de texto comunicado.');
     card('Primer razonamiento del servidor',metricTime(m.first_thinking_ms),'Tiempo de la tarea hasta el primer fragmento de razonamiento comunicado.');
     card('Tiempo de la tarea',measured(m.elapsed_seconds)===null?noMetric:metricTime(m.elapsed_seconds*1000),'Incluye las consultas al modelo y las herramientas.');
+    const call=(m.model_calls||[]).at(-1)||{};
+    card('Modelo y modo aplicado',[m.model,m.compute?.mode].filter(Boolean).join(' · ')||noMetric,m.model_digest?`Digest ${m.model_digest.slice(0,16)}`:'Registro de la ejecución.');
+    card('Primer paquete · última llamada',metricTime(call.first_packet_ms),'Tiempo observado por el cliente de Ollama.');
+    card('Carga / contexto / generación',[call.load_ms,call.prefill_ms,call.decode_ms].map(metricTime).join(' / '),'Contadores del motor para la última llamada.');
+    card('Velocidades de inferencia',[tokenSpeed(m.model_prompt_tokens_per_second),tokenSpeed(m.model_tokens_per_second)].join(' / '),'Entrada · salida. Tasas agregadas por cantidad y duración.');
+    card('Contexto efectivo',metricCount(m.effective_context),'Ventana publicada por el motor para el modelo cargado.');
+    card('RAM PSS del motor',measured(m.ollama_pss_peak_bytes)===null?noMetric:bytes(m.ollama_pss_peak_bytes),`${m.resource_samples||0} muestras de recursos.`);
+    const GPUs=(m.gpu_observed||[]).filter(gpu=>gpu.runner_observed);
+    card('GPU con runner observado',GPUs.map(gpu=>`${gpu.name} · ${measured(gpu.vram_peak_mib)===null?noMetric:bytes(gpu.vram_peak_mib*1048576)}`).join(' / ')||noMetric,'VRAM pico atribuida al runner.');
+    card('Llamadas / herramientas / investigación',(m.model_calls||[]).length+' / '+metricTime(m.tool_observed_ms)+' / '+metricTime(m.research_observed_ms),'Intervalos registrados por Studio.');
     card('Gestión del historial',m.compressed?'Contexto reducido':'Sin reducción',m.compressed?`${count(m.compactions)} ajustes de contexto. El registro de cambios se conserva.`:'No se reportó una reducción de historial.',true);
     if(m.reduction_kind==='per_source_excerpt')card('Lectura por fuentes','Extractos por llamada','Las fuentes leídas se conservan en el registro; el modelo recibe fragmentos de una fuente por vez.',true);
   }
@@ -660,7 +672,7 @@
       if(!state.models.length)select.add(new Option('Sin modelos locales',''));
       else for(const model of state.models)select.add(new Option(model.name,model.name));
       state.model=state.models.some(m=>m.name===prior)?prior:(state.models[0]?.name||'');select.value=state.model;
-      renderModelCards();renderCatalog();if(state.model)await loadModelInfo();loadOtherModelCapabilities();
+      renderModelCards();renderCatalog();ComputeStudio.modelOptions();if(state.model)await loadModelInfo();loadOtherModelCapabilities();
     } catch(e){updateConnection(false,e.message);}
     finally{$('refreshConnection').disabled=false;$('refreshModels').disabled=false;}
   }
@@ -668,7 +680,7 @@
     const seq=++state.modelSeq;const model=state.model;if(!model)return;
     try {
       const info=await api(`/api/model?name=${encodeURIComponent(model)}`);if(seq!==state.modelSeq)return;state.modelInfo=info;
-      const item=state.models.find(m=>m.name===model);if(item)Object.assign(item,{inspected:true,capabilities:info.capabilities||item.capabilities||[],context_length:info.context_length||item.context_length,...(info.recommendation?{recommendation:info.recommendation}:{}),...(info.gpu_recommendations?{gpu_recommendations:info.gpu_recommendations}:{})});
+      const item=state.models.find(m=>m.name===model);if(item)Object.assign(item,{inspected:true,capabilities:info.capabilities||item.capabilities||[],context_length:info.context_length||item.context_length,model_info:info.model_info||item.model_info,details:info.details||item.details,...(info.recommendation?{recommendation:info.recommendation}:{}),...(info.gpu_recommendations?{gpu_recommendations:info.gpu_recommendations}:{})});
       updateThinkingOptions(info);renderModelCards();renderResourceModel();
     } catch(e){$('thinkingHelp').textContent='No se pudieron consultar las capacidades del modelo. La tarea mostrará un aviso si una opción no es compatible.';}
     savePreferences();
@@ -679,7 +691,7 @@
       const data=await api('/api/model-catalog');state.catalog=data;
       const path=data.models_path||data.paths?.models_path||state.boot?.portable_info?.models_path;
       $('portableLocation').hidden=!data.portable;if(path)$('portableModelsPath').textContent=path;
-      $('catalogStatus').textContent=data.download_enabled?'La descarga comienza cuando eliges un modelo.':'Para descargar en esta edición, abre una terminal en la carpeta del programa y ejecuta: bash MODELOS.sh';
+      $('catalogStatus').textContent=data.download_enabled?'Consulta el tamaño estimado antes de descargar.':'Para descargar en esta edición, abre una terminal en la carpeta del programa y ejecuta: bash MODELOS.sh';
       renderCatalog();
       if(data.active_download?.id&&!data.active_download.done&&(!state.modelDownload||state.modelDownload.done)){state.modelDownload=data.active_download;renderDownload();pollModelDownload(data.active_download.id);}
     }catch(e){$('catalogStatus').textContent=e.message;}
@@ -691,6 +703,9 @@
     const query=$('catalogSearch').value.trim().toLowerCase();
     const models=all.filter(m=>[m.name,m.tag,m.purpose].some(value=>String(value||'').toLowerCase().includes(query)));
     $('catalogCount').textContent=`${all.length} opciones`;
+    const interrupted=Array.from(new Set((state.catalog.incomplete_downloads||[]).map(task=>task.model).filter(Boolean)));
+    const recent=$('catalogIncomplete');recent.hidden=!interrupted.length;
+    recent.textContent=interrupted.length?`Descargas interrumpidas en esta sesión · ${interrupted.slice(-5).join(', ')}. Puedes reintentarlas.`:'';
     if(!models.length){
       const empty=document.createElement('p');empty.className='empty-note';
       empty.textContent='No hay modelos que coincidan con esta búsqueda.';root.append(empty);
@@ -708,9 +723,11 @@
       files.textContent=result?.tools_verified&&!result.stale?'Archivos comprobados en este equipo':model.capabilities?.includes('tools')?'Herramientas nativas indicadas en el catálogo · archivos por comprobar':'Archivos por comprobar · Studio puede intentar el protocolo JSON';
       card.append(files);
       const fit=document.createElement('p');fit.className=`catalog-fit ${model.recommendation?.level||'unknown'}`;fit.textContent=`${model.recommendation?.label||'Sin estimación'} · VRAM orientativa: ${model.vram_gb_estimate} GiB`;fit.title=model.recommendation?.detail||'';card.append(fit);
-      if(model.gpu_recommendations?.length){const comparisons=document.createElement('details');comparisons.className='model-comparison';const summary=document.createElement('summary');summary.textContent='Comparar tarjetas gráficas';comparisons.append(summary);for(const gpu of model.gpu_recommendations){const row=document.createElement('div');row.className='model-fit';const name=document.createElement('span');name.textContent=gpu.gpu;const value=document.createElement('span');value.className=`fit-label ${gpu.level==='tight'?'tight':gpu.level==='ram'?'large':''}`;value.textContent=gpu.label;row.append(name,value);comparisons.append(row);}card.append(comparisons);}
+      if(model.gpu_recommendations?.length){const comparisons=document.createElement('details');comparisons.className='model-comparison';const summary=document.createElement('summary');summary.textContent='Comparar tarjetas gráficas';comparisons.append(summary);for(const gpu of model.gpu_recommendations){const row=document.createElement('div');row.className='model-fit';const name=document.createElement('span');name.textContent=[gpu.gpu,gpu.pci_bus||gpu.device_id?.slice(-8)].filter(Boolean).join(' · ');const value=document.createElement('span');value.className=`fit-label ${gpu.level==='tight'?'tight':gpu.level==='ram'?'large':''}`;value.textContent=gpu.label;row.append(name,value);comparisons.append(row);}card.append(comparisons);}
       const buttons=document.createElement('div');buttons.className='catalog-buttons';const source=document.createElement('a');source.className='text-button';source.textContent='Ficha oficial';if(String(model.source||'').startsWith('https://ollama.com/library/')){source.href=model.source;source.target='_blank';source.rel='noopener noreferrer';}buttons.append(source);
-      const button=document.createElement('button');button.className=installed?'button quiet compact':'button primary compact';button.textContent=installed?'Instalado':'Descargar';button.disabled=installed||!state.catalog.download_enabled||state.busy||!!state.probe||!!state.modelDownload&&!state.modelDownload.done;button.setAttribute('aria-label',`${installed?'Modelo instalado':'Descargar'} ${model.name||model.tag}`);button.onclick=()=>startModelDownload(model.tag);buttons.append(button);card.append(buttons);root.append(card);
+      const button=document.createElement('button');button.className=installed?'button quiet compact':'button primary compact';button.textContent=installed?'Instalado':'Descargar';button.disabled=installed||!state.catalog.download_enabled||state.busy||!!state.probe||!!state.modelDownload&&!state.modelDownload.done;button.setAttribute('aria-label',`${installed?'Modelo instalado':'Descargar'} ${model.name||model.tag}`);button.onclick=()=>{
+        if(confirm(`¿Descargar ${model.tag}? Tamaño estimado ${model.size_label||model.size_gb+' GB'}. Espacio disponible ${bytes(state.catalog.free_bytes)}.`))startModelDownload(model.tag);
+      };buttons.append(button);card.append(buttons);root.append(card);
     }
   }
   function renderDownload(){
@@ -722,6 +739,7 @@
     if(determinate)progress.value=Math.min(100,Math.max(0,completed/total*100));else if(data.status==='completed')progress.value=100;else progress.removeAttribute('value');
     progress.hidden=!!data.done&&data.status!=='completed';
     $('modelDownloadBytes').textContent=data.status==='completed'?`Peso instalado: ${bytes(data.installed_bytes||total)}`:determinate?`Capa actual: ${bytes(completed)} de ${bytes(total)} · ${Math.floor(Math.min(100,completed/total*100))}%`:'El progreso total depende de las capas del modelo.';
+    if(determinate&&!data.done&&measured(data.bytes_per_second)>0)$('modelDownloadBytes').textContent+=` · ${bytes(data.bytes_per_second)}/s`;
     $('cancelModelDownload').hidden=!!data.done;$('cancelModelDownload').disabled=!data.id||!!data.stopping;
     $('cancelModelDownload').textContent=data.stopping?'Cancelando…':'Cancelar';
   }
@@ -765,17 +783,32 @@
     const before=result.memory_before||{},after=result.memory_after||{};const previous=(before.running||[]).find(m=>(m.name||m.model)===model);const current=(after.running||[]).find(m=>(m.name||m.model)===model);const gpus=after.gpus||[];
     if(!previous&&!current&&!gpus.length)return;const details=document.createElement('details');details.className='probe-memory';const summary=document.createElement('summary');summary.textContent='Memoria medida';details.append(summary);
     if(previous||current){const row=document.createElement('p');row.textContent=`VRAM del modelo · antes: ${previous?bytes(previous.size_vram):'sin cargar'} · después: ${current?bytes(current.size_vram):'no reportada'}`;details.append(row);}
-    for(const gpu of gpus){const older=(before.gpus||[]).find(x=>x.name===gpu.name);const row=document.createElement('p');const valid=v=>v!==null&&v!==undefined&&v!==''&&Number.isFinite(Number(v));row.textContent=`${gpu.name} · VRAM usada: ${older&&valid(older.used)?count(older.used)+' MiB antes':'sin lectura anterior'} · ${valid(gpu.used)?count(gpu.used)+' MiB después':'sin lectura posterior'}`;details.append(row);}
+    for(const gpu of gpus){const older=(before.gpus||[]).find(x=>(x.uuid||x.id||x.pci_bus_id)===(gpu.uuid||gpu.id||gpu.pci_bus_id));const row=document.createElement('p');const valid=v=>v!==null&&v!==undefined&&v!==''&&Number.isFinite(Number(v));row.textContent=`${gpu.name} · VRAM usada: ${older&&valid(older.used)?count(older.used)+' MiB antes':'sin lectura anterior'} · ${valid(gpu.used)?count(gpu.used)+' MiB después':'sin lectura posterior'}`;details.append(row);}
     const note=document.createElement('small');note.textContent='La VRAM física también incluye otras aplicaciones. Esta prueba breve no mide la calidad de programación del modelo.';details.append(note);container.append(details);
   }
   function renderModelCards() {
     const root=$('modelCards');root.replaceChildren();const favorites=new Set(localPrefs.favoriteModels||[]);const query=$('modelSearch').value.trim().toLowerCase();const filter=$('modelFilter').value;
-    const models=state.models.filter(m=>(!query||m.name.toLowerCase().includes(query))&&(filter==='all'||filter==='favorites'&&favorites.has(m.name)||(m.capabilities||[]).includes(filter))).sort((a,b)=>Number(favorites.has(b.name))-Number(favorites.has(a.name)));
+    const loaded=new Set((state.runtime?.running||[]).map(m=>m.name||m.model));
+    const matches=(m)=>{
+      if(filter==='favorites')return favorites.has(m.name);
+      if(filter==='loaded')return loaded.has(m.name)||m.loaded;
+      if(filter==='tested')return Boolean(probeResultFor(m));
+      if(filter==='recommended')return (state.runtime?.recommendations?.[m.name]||m.recommendation)?.level==='recommended';
+      return filter==='all'||(m.capabilities||[]).includes(filter);
+    };
+    const sort=$('modelSort').value;
+    const models=state.models.filter(m=>matches(m)&&(!query||[m.name,m.details?.family,m.details?.parameter_size,m.details?.quantization_level,...(m.capabilities||[])].some(text=>String(text??'').toLowerCase().includes(query))))
+      .sort((a,b)=>sort==='size'?number(a.size)-number(b.size):sort==='context'?number(b.context_length)-number(a.context_length):sort==='measured'?number(probeResultFor(b)?.speed)-number(probeResultFor(a)?.speed):a.name.localeCompare(b.name));
     if(!models.length){const p=document.createElement('p');p.className='empty-note';p.textContent=state.models.length?'No hay modelos que coincidan con este filtro.':'No hay modelos locales disponibles. Comprueba Ollama y actualiza.';root.append(p);return;}
-    const fit=(size,vram)=>{const weight=number(size)/1073741824;return weight<vram*.68?{label:'Margen por peso',level:'recommended'}:weight<vram*.93?{label:'Ajustado',level:'tight'}:{label:'Puede usar RAM',level:'ram'};};
     for(const m of models){const selected=m.name===state.model;const card=document.createElement('article');card.className=`model-card${selected?' selected':''}`;
       const head=document.createElement('div');head.className='model-card-head';const title=document.createElement('h4');title.textContent=m.name;const favorite=document.createElement('button');favorite.className='favorite-button';favorite.textContent=favorites.has(m.name)?'★':'☆';favorite.setAttribute('aria-label',`${favorites.has(m.name)?'Quitar de':'Añadir a'} favoritos ${m.name}`);favorite.setAttribute('aria-pressed',String(favorites.has(m.name)));favorite.onclick=()=>{const set=new Set(localPrefs.favoriteModels||[]);set.has(m.name)?set.delete(m.name):set.add(m.name);localPrefs.favoriteModels=Array.from(set);savePreferences();renderModelCards();};head.append(title,favorite);card.append(head);
       const detail=document.createElement('p');detail.className='model-detail';detail.textContent=[bytes(m.size),m.details?.parameter_size,m.details?.quantization_level,m.context_length?`Contexto máximo ${count(m.context_length)} tokens`:null].filter(Boolean).join(' · ');card.append(detail);
+      const attrs=document.createElement('details');attrs.className='model-comparison';const caption=document.createElement('summary');caption.textContent='Identidad y memoria del modelo';attrs.append(caption);
+      const info=m.model_info||{};const params=Object.entries(info).find(([key])=>key.endsWith('.parameter_count'));
+      const details=[m.digest?`Digest ${m.digest}`:null,info['general.architecture']?`Arquitectura ${info['general.architecture']}`:null,params?`Parámetros totales ${count(params[1])}`:null,
+        m.storage?`Capas exclusivas ${bytes(m.storage.exclusive_layer_bytes)} · capas ausentes ${count(m.storage.unavailable_layers)}`:null,
+        m.effective_context?`Contexto efectivo ${count(m.effective_context)}`:null,loaded.has(m.name)||m.loaded?'En memoria':null];
+      for(const line of details.filter(Boolean)){const text=document.createElement('p');text.className='model-detail';text.textContent=line;attrs.append(text);}card.append(attrs);
       if(m.purpose){
         const purpose=document.createElement('p');
         purpose.className='model-detail';
@@ -790,8 +823,8 @@
       const caps=document.createElement('div');caps.className='capability-tags';for(const [key,label] of [['tools','Herramientas nativas declaradas'],['vision','Imágenes'],['thinking','Razonamiento']])if(m.capabilities?.includes(key)){const tag=document.createElement('span');tag.textContent=label;caps.append(tag);}if(!m.capabilities?.includes('tools')){const tag=document.createElement('span');tag.textContent=m.inspected||m.capabilities?.length?'Puede intentar con JSON':'Capacidades por consultar';caps.append(tag);}card.append(caps);
       if(m.recommendation){const recommendation=document.createElement('p');recommendation.className=`model-recommendation ${m.recommendation.level||'unknown'}`;const label=document.createElement('strong');label.textContent=m.recommendation.label;const text=document.createElement('span');text.textContent=m.recommendation.detail||'Estimación para el equipo detectado.';recommendation.append(label,text);card.append(recommendation);}
       const comparison=document.createElement('details');comparison.className='model-comparison';const compareTitle=document.createElement('summary');compareTitle.textContent='Comparar tarjetas gráficas';comparison.append(compareTitle);
-      const recommendations=m.gpu_recommendations?.length?m.gpu_recommendations:[{gpu:'GTX 1660 Ti',vram_gib:6,...fit(m.size,6)},{gpu:'RTX 5080',vram_gib:16,...fit(m.size,16)}];
-      for(const f of recommendations){const row=document.createElement('div');row.className='model-fit';const name=document.createElement('span');name.textContent=`${f.gpu}${f.vram_gib?` · ${f.vram_gib} GiB`:''}`;const value=document.createElement('span');value.className=`fit-label ${f.level==='tight'?'tight':f.level==='ram'?'large':''}`;value.textContent=f.label||'Sin estimación';value.title=f.detail||'Estimación por tamaño; el contexto consume memoria adicional.';row.append(name,value);comparison.append(row);}card.append(comparison);
+      const recommendations=m.gpu_recommendations||[];
+      for(const f of recommendations){const row=document.createElement('div');row.className='model-fit';const name=document.createElement('span');name.textContent=[f.gpu,f.pci_bus||f.device_id?.slice(-8),f.vram_gib?`${f.vram_gib} GiB`:''].filter(Boolean).join(' · ');const value=document.createElement('span');value.className=`fit-label ${f.level==='tight'?'tight':f.level==='ram'?'large':''}`;value.textContent=f.label||'Sin estimación';value.title=f.detail||'Estimación por tamaño; el contexto consume memoria adicional.';row.append(name,value);comparison.append(row);}if(recommendations.length)card.append(comparison);
       const buttons=document.createElement('div');buttons.className='model-buttons';const choose=document.createElement('button');choose.className=selected?'button quiet selected-model-button':'button quiet';choose.textContent=selected?'Seleccionado':'Usar modelo';choose.disabled=selected||state.busy||!!state.probe;choose.onclick=async()=>{state.model=m.name;$('modelSelect').value=m.name;await loadModelInfo();toast(`Modelo seleccionado: ${m.name}`);};buttons.append(choose);
       const probe=document.createElement('button');probe.className='button quiet';const running=state.probe?.model===m.name;probe.textContent=running?'Detener prueba':'Probar con archivos';probe.disabled=state.busy||!!state.probe&&!running;probe.onclick=()=>running?cancelProbe():startProbe(m.name);buttons.append(probe);card.append(buttons);
       if(running||result){const measurement=document.createElement('div');measurement.className='model-measurement';if(running){measurement.innerHTML='<span class="spinner"></span>';const text=document.createElement('span');text.textContent=state.probe.stopping?'Deteniendo prueba…':'Probando respuesta y herramientas…';measurement.append(text);}else{const title=document.createElement('strong');title.textContent=result.stale?'Prueba de otra versión':result.success?'Prueba básica completada':result.status==='cancelled'?'Prueba detenida':'Revisar prueba';const metrics=document.createElement('p');metrics.textContent=[number(result.speed)>0?`${number(result.speed).toFixed(1)} t/s`:null,result.first_token_ms!=null?`${(number(result.first_token_ms)/1000).toFixed(1)} s al primer token`:null,result.context?`Contexto ${count(result.context)}`:null].filter(Boolean).join(' · ');const tools=document.createElement('p');tools.textContent=result.tools_verified?(result.stale?'Resultado de archivos verificado en la versión anterior. Vuelve a probar este modelo.':'Resultado de archivos verificado.'):'Herramientas sin verificar en esta prueba.';const message=document.createElement('small');message.textContent=result.message||result.error||'';measurement.append(title,metrics,tools,message);appendProbeMemory(measurement,result,m.name);}card.append(measurement);}
@@ -799,7 +832,7 @@
     }
   }
   async function loadOtherModelCapabilities(){
-    for(const model of state.models){if(model.inspected||model.name===state.model)continue;try{const info=await api(`/api/model?name=${encodeURIComponent(model.name)}`);model.capabilities=info.capabilities||[];model.context_length=info.context_length;model.inspected=true;if(info.recommendation)model.recommendation=info.recommendation;if(info.gpu_recommendations)model.gpu_recommendations=info.gpu_recommendations;if($('hardwareDialog').open)renderModelCards();}catch(_){model.inspected=true;}}
+    for(const model of state.models){if(model.inspected||model.name===state.model)continue;try{const info=await api(`/api/model?name=${encodeURIComponent(model.name)}`);model.capabilities=info.capabilities||[];model.context_length=info.context_length;model.model_info=info.model_info;model.details=info.details||model.details;model.inspected=true;if(info.recommendation)model.recommendation=info.recommendation;if(info.gpu_recommendations)model.gpu_recommendations=info.gpu_recommendations;if($('hardwareDialog').open)renderModelCards();}catch(_){model.inspected=true;}}
   }
   async function startProbe(model){
     if(state.busy||state.probe||state.importingProject||state.importingConversation)return;state.probe={model,id:null,stopping:false};setBusy(state.busy);renderModelCards();
@@ -821,7 +854,7 @@
   function scheduleRuntime(){
     clearTimeout(state.runtimeTimer);
     state.runtimeTimer=null;
-    if (runtimeVisible()) state.runtimeTimer=setTimeout(refreshRuntime,3000);
+    if (runtimeVisible() && monitorPrefs().interval) state.runtimeTimer=setTimeout(refreshRuntime,monitorPrefs().interval*1000);
     else if (state.runtimeRequest) {
       state.runtimeRequest.controller.abort();
       state.runtimeRequest=null;
@@ -840,7 +873,7 @@
       try{
         const data=await api(`/api/runtime?context=${encodeURIComponent(state.options.num_ctx)}`,undefined,request.controller.signal);
         if (state.runtimeRequest!==request) return;
-        state.runtimeReadAt=Date.now();
+        state.runtimeReadAt=data.sampled_at?data.sampled_at*1000:Date.now();
         renderRuntime(data);
         $('resourceError').hidden=!data.error;
         $('resourceError').textContent=data.error||'';
@@ -866,19 +899,10 @@
     return request.promise;
   }
   function renderRuntime(data) {
-    const telemetry=value=>measured(value)===null?'—':count(value);
     state.runtime=data;
-    const signature=JSON.stringify([data.profile||null,(data.gpus||[]).map(g=>g.name)]);
+    const signature=JSON.stringify([data.profile||null,(data.gpus||[]).map(g=>g.id||g.uuid||g.name)]);
     if(signature!==state.machineSignature){state.machineSignature=signature;renderMachineProfile();}
-    if ($('hardwareDialog').open) {
-      const gpuRoot=$('gpuCards');gpuRoot.replaceChildren();
-      const gpus=Array.isArray(data.gpus)?data.gpus:[];
-      if(!gpus.length){const p=document.createElement('p');p.className='empty-note';p.textContent=data.gpu_error||'No hay datos de nvidia-smi disponibles. El chat y las herramientas pueden seguir funcionando.';gpuRoot.append(p);}
-      for(const gpu of gpus){const card=document.createElement('div');card.className='hardware-card';const title=document.createElement('strong');title.textContent=gpu.name||'GPU';const stats=document.createElement('div');stats.className='hardware-stats';for(const text of [`${telemetry(gpu.used)} / ${telemetry(gpu.total)} MiB`,`${telemetry(gpu.util)}% uso`,`${telemetry(gpu.temp)} °C`]){const span=document.createElement('span');span.textContent=text;stats.append(span);}const bar=document.createElement('div');bar.className='hardware-bar';const fill=document.createElement('i');fill.style.width=`${measured(gpu.total)>0&&measured(gpu.used)!==null?Math.min(100,number(gpu.used)/number(gpu.total)*100):0}%`;bar.append(fill);card.append(title,stats,bar);gpuRoot.append(card);}
-      const runningRoot=$('runningCards');runningRoot.replaceChildren();const running=Array.isArray(data.running)?data.running:(data.running?.models||[]);
-      if(!running.length){const p=document.createElement('p');p.className='empty-note';p.textContent='Ollama no reporta modelos cargados en este momento.';runningRoot.append(p);}
-      for(const m of running){const card=document.createElement('div');card.className='hardware-card';const title=document.createElement('strong');title.textContent=m.name||m.model;const p=document.createElement('p');p.textContent=`VRAM: ${measured(m.size_vram)===null?'—':bytes(m.size_vram)} · memoria asignada: ${measured(m.size)===null?'—':bytes(m.size)}${m.context_length?` · contexto: ${count(m.context_length)}`:''}`;card.append(title,p);runningRoot.append(card);}
-    }
+    ComputeStudio.onSample(data);
     if ($('resourcesDialog').open) renderResources(data);
   }
   function resourceBar(id,percent){const value=measured(percent);$(id).style.width=`${value===null?0:Math.min(100,Math.max(0,value))}%`;$(id).parentElement.classList.toggle('unmeasured',value===null);$(id).classList.toggle('high',value!==null&&value>=85);}
@@ -906,7 +930,7 @@
     const model=state.models.find(m=>m.name===state.model);$('resourceModelName').textContent=state.model||'No hay modelo seleccionado';
     if(!model){$('resourceModelEstimate').textContent='Selecciona un modelo para ver su estimación de memoria.';return;}
     const running=Array.isArray(state.runtime?.running)?state.runtime.running:(state.runtime?.running?.models||[]);const active=running.find(m=>(m.name||m.model)===state.model);
-    const hardware=state.runtime?.gpus?.map(g=>g.name).join(' + ')||'equipo sin GPU identificada';
+    const hardware=state.runtime?.profile?.label||'el perfil actual';
     let text=`Peso en disco: ${bytes(model.size)}. `;
     if(active&&measured(active.size_vram)!==null)text+=`VRAM asignada por Ollama: ${bytes(active.size_vram)}. `;
     const recommendation=state.runtime?.recommendations?.[state.model]||model.recommendation;
@@ -920,8 +944,8 @@
     $('profileHelp').textContent=state.runtime?.profile?.label?`Equipo detectado: ${state.runtime.profile.label}. Los perfiles son un punto de partida, no una garantía de memoria disponible.`:'Los perfiles ajustan el contexto y la salida. Puedes cambiar cualquier valor después.';
   }
   function applyPerformanceProfile(profile){
-    if(state.busy)return;const base=Math.max(4096,number(state.runtime?.profile?.num_ctx)||8192);const contexts={efficient:Math.min(base,4096),balanced:base,context:Math.min(base*2,32768)};if(!contexts[profile])return;
-    state.options.num_ctx=contexts[profile];state.options.num_predict=Math.min(profile==='efficient'?1024:profile==='context'?4096:2048,Math.floor(state.options.num_ctx/4));state.options.temperature=0.2;state.options.think='off';localPrefs.profile=profile;applySettings();savePreferences();toast('Perfil aplicado. Puedes ajustar los valores individuales.');
+    if(state.busy)return;const base=Math.max(4096,number(state.runtime?.profile?.num_ctx)||8192);const contexts={efficient:Math.min(base,4096),balanced:base,performance:2048,context:Math.min(base*2,32768)};if(!contexts[profile])return;
+    state.options.num_ctx=contexts[profile];state.options.num_predict=Math.min(profile==='performance'?256:profile==='efficient'?1024:profile==='context'?4096:2048,Math.floor(state.options.num_ctx/4));state.options.temperature=0.2;state.options.think='off';localPrefs.profile=profile;applySettings();savePreferences();toast('Perfil aplicado. Puedes ajustar los valores individuales.');
   }
   function applySettings() {
     $('interfaceFont').value=document.documentElement.dataset.font||'normal';$('performanceProfile').value=localPrefs.profile||'custom';
@@ -930,6 +954,7 @@
       const el=$(id);const value=String(state.options[key]);if(!Array.from(el.options).some(o=>o.value===value))el.add(new Option(value,value));el.value=value;
     }
     if(!Array.from($('thinking').options).some(o=>o.value===state.options.think))$('thinking').add(new Option(state.options.think,state.options.think));$('thinking').value=state.options.think;
+    for(const [id,key] of Object.entries(optionalGeneration)) $(id).value=state.options[key]??'';
     const supported=!!state.boot?.capabilities?.isolated_tests;if(!supported)state.options.allow_tests=false;$('allowTests').checked=!!state.options.allow_tests;$('allowTests').disabled=!supported||state.busy;
     $('testSupport').textContent=supported?'Disponible. Las pruebas usan un entorno aislado, sin red y con el proyecto en solo lectura.':'No disponible en este equipo. Crear, editar archivos y comprobar sintaxis funciona sin esta opción.';
   }
@@ -937,6 +962,7 @@
     if(event?.target?.id==='interfaceFont'){document.documentElement.dataset.font=$('interfaceFont').value;savePreferences();return;}
     if(state.busy)return;if(event?.target?.id==='performanceProfile'){applyPerformanceProfile($('performanceProfile').value);return;}localPrefs.profile='custom';$('performanceProfile').value='custom';
     state.options={temperature:Number($('temperature').value),num_ctx:Number($('contextSize').value),num_predict:Number($('maxOutput').value),think:$('thinking').value,protocol:$('protocol').value,max_steps:Number($('maxSteps').value),allow_tests:$('allowTests').checked};
+    for(const [id,key] of Object.entries(optionalGeneration)){if($(id).value!=='')state.options[key]=Number($(id).value);}
     $('temperatureValue').textContent=String(state.options.temperature);savePreferences();
   }
 
@@ -1367,11 +1393,11 @@
     ['projectButton','changeProject','scopeChange'].forEach(id=>$(id).onclick=openProjectPicker);
     ['settingsButton','topSettings'].forEach(id=>$(id).onclick=()=>{applySettings();updateDataControls();openDialog('settingsDialog');if(!state.integrations)refreshIntegrations();});
     $('filesButton').onclick=openFiles;
-    $('hardwareButton').onclick=()=>{renderModelCards();openDialog('hardwareDialog');refreshRuntime();loadCatalog();if(!state.models.length)$('catalogPanel').open=true;};
+    $('hardwareButton').onclick=()=>{renderModelCards();openDialog('hardwareDialog');ComputeStudio.open();refreshRuntime();loadCatalog();if(!state.models.length){ComputeStudio.showTab('modelsPanel');$('catalogPanel').open=true;}};
     $('catalogSearch').oninput=renderCatalog;
     $('catalogPanel').addEventListener('toggle',()=>{if($('catalogPanel').open&&!state.catalog)loadCatalog();});
     $('cancelModelDownload').onclick=cancelModelDownload;
-    $('resourcesButton').onclick=()=>{renderResourceModel();openDialog('resourcesDialog');refreshRuntime();};
+    $('resourcesButton').onclick=()=>{renderResourceModel();openDialog('resourcesDialog');ComputeStudio.openResources();refreshRuntime();};
     $('refreshResources').onclick=refreshRuntime;
     $('webToggle').onclick=toggleWeb;
     $('researchOptionsButton').onclick=()=>{renderResearchSettings();openDialog('researchDialog');};
@@ -1439,7 +1465,7 @@
     document.addEventListener('dragover',e=>{if(Array.from(e.dataTransfer?.types||[]).includes('Files'))e.preventDefault();});
     document.addEventListener('dragleave',()=>{dragDepth=Math.max(0,dragDepth-1);if(!dragDepth)$('composer').classList.remove('dragging');});
     document.addEventListener('drop',e=>{if(!e.dataTransfer?.files?.length)return;e.preventDefault();dragDepth=0;$('composer').classList.remove('dragging');uploadFiles(e.dataTransfer.files);});
-    ['interfaceFont','performanceProfile','temperature','thinking','contextSize','maxOutput','protocol','maxSteps','allowTests'].forEach(id=>$(id).addEventListener('input',readSettings));
+    ['interfaceFont','performanceProfile','temperature','thinking','contextSize','maxOutput','protocol','maxSteps','allowTests',...Object.keys(optionalGeneration)].forEach(id=>$(id).addEventListener('input',readSettings));
     $('resetSettings').onclick=()=>{state.options={...initialOptions};localPrefs.profile='custom';applySettings();savePreferences();toast('Preferencias restablecidas.');};
     $('retryPreferences').onclick=flushPreferences;
     $('openMaintenance').onclick=async()=>{
@@ -1495,7 +1521,7 @@
     $('webPreviewDialog').addEventListener('close',()=>$('webPreviewFrame').removeAttribute('src'));
     $('moveProjectFile').onclick=()=>manageProjectFile('move');
     $('trashProjectFile').onclick=()=>manageProjectFile('trash');
-    $('saveFile').onclick=saveFile;$('useFileButton').onclick=useCurrentFile;$('exportResponse').onclick=exportResponse;$('modelSearch').oninput=renderModelCards;$('modelFilter').onchange=renderModelCards;
+    $('saveFile').onclick=saveFile;$('useFileButton').onclick=useCurrentFile;$('exportResponse').onclick=exportResponse;$('modelSearch').oninput=renderModelCards;$('modelFilter').onchange=renderModelCards;$('modelSort').onchange=renderModelCards;
     $('detectChangesButton').onclick=detectProjectChanges;$('checkpointButton').onclick=markProjectCheckpoint;
     $('importProjectButton').onclick=()=>$('projectZipInput').click();$('projectZipInput').onchange=e=>{const file=e.target.files?.[0];e.target.value='';importProjectZip(file);};
     $('exportConversationButton').onclick=exportConversation;$('importConversationButton').onclick=()=>$('conversationJsonInput').click();$('conversationJsonInput').onchange=e=>{const file=e.target.files?.[0];e.target.value='';importConversation(file);};
@@ -1504,14 +1530,16 @@
   async function boot(){
     if(location.protocol==='file:'){$('app').hidden=true;$('directFile').hidden=false;return;}
     bindEvents();
+    ComputeStudio.init({api, download:downloadFromStudio, refresh:()=>{refreshRuntime();refreshModels();},
+      models:()=>state.models, monitor:monitorPrefs, setMonitor:(interval,history)=>{localPrefs.monitor_interval=interval;localPrefs.monitor_history=history;savePreferences();scheduleRuntime();if(interval)refreshRuntime();}});
     try{
       const data=await api('/api/bootstrap');state.boot=data;loadPreferences();$('portableSettings').hidden=!data.portable;$('portableRootPath').textContent=data.portable_info?.root||'';state.project=data.project||null;applyHistory(data.history||data);state.options={...initialOptions};
-      for(const key of Object.keys(initialOptions)){if(data.defaults?.[key]!==undefined)state.options[key]=data.defaults[key];if(localPrefs.options?.[key]!==undefined)state.options[key]=localPrefs.options[key];}
+      for(const key of [...Object.keys(initialOptions),...Object.values(optionalGeneration)]){if(data.defaults?.[key]!==undefined)state.options[key]=data.defaults[key];if(localPrefs.options?.[key]!==undefined)state.options[key]=localPrefs.options[key];}
       state.model=localPrefs.model||data.defaults?.model||'';$('versionLabel').textContent=`Versión ${data.release||data.version||'3'}`;updateScope();applySettings();renderHistory();setMode('agent');
       const projectOnLaunch=state.project?.id;
       await refreshModels();refreshIntegrations();await restoreJob();
       if(state.project?.id!==projectOnLaunch)refreshConversations();
-      if(data.portable&&!state.models.length){openDialog('hardwareDialog');$('catalogPanel').open=true;loadCatalog();refreshRuntime();}
+      if(data.portable&&!state.models.length){openDialog('hardwareDialog');ComputeStudio.showTab('modelsPanel');ComputeStudio.open();$('catalogPanel').open=true;loadCatalog();refreshRuntime();}
     }catch(e){
       updateConnection(false,e.message);
       notice(e.status===401?'Abre Ollama Studio desde su lanzador para recuperar el acceso de esta pestaña.':

@@ -368,7 +368,7 @@ function renderStorage(storage) {
   const labels = {application:'Aplicación',env:'Entorno y dependencias',engine:'Motor',models:'Modelos',
     conversations:'Conversaciones',attachments:'Adjuntos',projects:'Proyectos',data:'Datos',
     cache:'Cachés',downloads:'Descargas',logs:'Registros',tmp:'Temporales',trash:'Papelera',
-    generations:'Generaciones',environment_backups:'Respaldos de entornos',backups:'Respaldos'};
+    generations:'Generaciones',benchmarks:'Benchmarks',environment_backups:'Respaldos de entornos',backups:'Respaldos'};
   const list = node('storageDetails');
   list.replaceChildren();
   for (const [key, size] of Object.entries(storage.categories)) {
