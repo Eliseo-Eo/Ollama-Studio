@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from identity_fixture382 import SOURCE, prepared
 from release_activation import BASE, active_code, release_state
-from tools.setup_target import managed_storage
+from tools.setup_target import clean_storage, managed_storage
 from tools.update_release import apply_package, inspect_package, rollback
 
 
@@ -75,6 +75,27 @@ class Maintenance382Tests(unittest.TestCase):
             cancel.set()
             with self.assertRaises(InterruptedError):
                 managed_storage(root, cancel)
+
+    def test_clearing_logs_keeps_the_records_required_for_offline_start_and_update(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lab = Path(tmp)
+            root = lab/'Ollama-Studio'
+            prepared(root, runtime=True)
+            folder = root/'.portable/logs'
+            folder.mkdir(parents=True)
+            records = {'environment.json', 'environment.prefix', 'environment.spec.sha256',
+                       'environment.lock.sha256', 'install.profile'}
+            for name in records:
+                (folder/name).write_text(name)
+            (folder/'ollama.log').write_text('Registro de prueba que se puede retirar.')
+            sentinel = lab/'recurso-externo.log'
+            sentinel.write_text('Fuera de la instalación.')
+            (folder/'enlace.log').symlink_to(sentinel)
+            clean_storage(root, 'logs')
+            self.assertEqual({entry.name for entry in folder.iterdir()}, records)
+            for name in records:
+                self.assertEqual((folder/name).read_text(), name)
+            self.assertEqual(sentinel.read_text(), 'Fuera de la instalación.')
 
     def test_wrong_package_checksum_never_runs_health_or_publishes(self):
         with tempfile.TemporaryDirectory() as tmp:

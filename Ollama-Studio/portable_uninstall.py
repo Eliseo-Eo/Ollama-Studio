@@ -428,7 +428,7 @@ def _lock(fd):
         os.close(marker)
 
 
-def _delete_entries(fd, entries, current_mount, prefix=''):
+def _delete_entries(fd, entries, current_mount, prefix='', *, preserve=()):
     delayed = {GUARD_NAME: 1, PLAN_NAME: 1, 'PORTABLE': 2, 'RELEASE.json': 3, IDENTITY_NAME: 4}
     for name in sorted(os.listdir(fd), key=lambda value: delayed.get(value, 0) if not prefix else 0):
         path = f'{prefix}/{name}' if prefix else name
@@ -436,6 +436,8 @@ def _delete_entries(fd, entries, current_mount, prefix=''):
         actual = os.stat(name, dir_fd=fd, follow_symlinks=False)
         if expected != _signature(actual):
             raise PortableError('Cambió un elemento durante la eliminación. Se conservó: ' + path)
+        if name in preserve:
+            continue
         opened = os.open(name, os.O_PATH | os.O_NOFOLLOW, dir_fd=fd)
         try:
             if expected != _signature(os.fstat(opened)) or mount_id(opened) != current_mount:
@@ -608,7 +610,7 @@ def recover(quarantine, confirmation):
 
 
 
-def remove_owned_tree(target):
+def remove_owned_tree(target, *, preserve=()):
     """Helper acotado para una categoría autorizada por el centro de mantenimiento."""
     target = Path(target)
     with directory(target.parent) as parent:
@@ -621,10 +623,11 @@ def remove_owned_tree(target):
                 raise PortableError('La categoría seleccionada es un punto de montaje.')
             original = os.fstat(fd)
             entries = _scan(fd, private_layout=False)
-            _delete_entries(fd, {name: _signature(info) for name, info in entries.items()}, mount_id(fd))
+            _delete_entries(fd, {name: _signature(info) for name, info in entries.items()}, mount_id(fd), preserve=preserve)
             if not _same_entry(original, os.stat(target.name, dir_fd=parent, follow_symlinks=False)):
                 raise PortableError('Cambió el destino durante la limpieza.')
-            os.rmdir(target.name, dir_fd=parent)
+            if not preserve:
+                os.rmdir(target.name, dir_fd=parent)
         finally:
             os.close(fd)
 

@@ -43,4 +43,6 @@ El Ollama instalado previamente en el sistema, sus modelos, los controladores de
 
 La instalación privada mantiene sus inventarios en `.portable/install-manifest.json` y `.portable/logs/environment.json`. Esos archivos describen componentes; el desinstalador no ejecuta órdenes ni utiliza destinos de eliminación proporcionados por su contenido.
 
+La limpieza de «Registros» conserva la identificación del entorno necesaria para iniciar sin Internet y verificar actualizaciones. La retirada completa elimina estos inventarios junto con el entorno privado.
+
 Se rechazan raíces de instalación enlazadas y puntos de montaje internos. Los enlaces que puedan existir dentro de los proyectos no se siguen al eliminar la carpeta.

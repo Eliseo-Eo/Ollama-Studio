@@ -233,6 +233,8 @@ CATEGORY_DIRS = {
 CLEANABLE = {'cache': 'cache', 'downloads': 'downloads', 'logs': 'logs', 'tmp': 'tmp',
              'trash': 'data/trash', 'conversations': 'data/conversations',
              'attachments': 'data/attachments', 'backups': 'data/backups', 'benchmarks': 'data/benchmarks'}
+RUNTIME_RECORDS = frozenset({'environment.json', 'environment.prefix', 'environment.spec.sha256',
+                             'environment.lock.sha256', 'install.profile'})
 
 
 def storage_category(path):
@@ -321,7 +323,7 @@ def clean_storage(target, what):
             for path in selected:
                 if path.exists() and path.resolve(strict=True) != path:
                     raise ValueError('La limpieza encontró una ruta enlazada.')
-                remove_owned_tree(path)
+                remove_owned_tree(path, preserve=RUNTIME_RECORDS if what == 'logs' else ())
             return shutil.disk_usage(root).free-before
     except PortableError as exc:
         raise ValueError(str(exc)) from exc

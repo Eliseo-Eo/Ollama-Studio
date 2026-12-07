@@ -37,8 +37,8 @@
     },
     {
       "path": "DESINSTALACION.md",
-      "bytes": 4067,
-      "sha256": "2407708026656989a88b3d0add5879f954a6563f7243f5690473cb0967708864",
+      "bytes": 4279,
+      "sha256": "c964e82b1e61dbd0f4e3e52b49d3de6cbcca38d74c216daf65806bcf0355b816",
       "mode": "0o644"
     },
     {
@@ -331,8 +331,8 @@
     },
     {
       "path": "portable_uninstall.py",
-      "bytes": 39646,
-      "sha256": "362e699e96131f407362c6ab196b8a8c041f83a5ccfc87501771ac36e1de5ad8",
+      "bytes": 39780,
+      "sha256": "ccf8b553cf49581ac518625e948f9fd6a72f5224ae829de5c670a7f46cb16425",
       "mode": "0o644"
     },
     {
@@ -811,8 +811,8 @@
     },
     {
       "path": "tests/test_release_maintenance382.py",
-      "bytes": 4659,
-      "sha256": "f0b29f0149d6f91964a76ccf353c0bec6a19336a3fd4c9606bcd3df5f8f56971",
+      "bytes": 5802,
+      "sha256": "f7ee48504c7f5358a1f1a2545efe3951dea305b864674c90b7fb4509060d65bf",
       "mode": "0o644"
     },
     {
@@ -955,8 +955,8 @@
     },
     {
       "path": "tools/setup_target.py",
-      "bytes": 17597,
-      "sha256": "f4b67b59cd8e09af33e411613d99bebd30aa1e4bc9d665c8b5c3413999037bd4",
+      "bytes": 17823,
+      "sha256": "7981c5346c48487a401550cd4efdb00dfb3f2e797c90f82af85122787e47d2dd",
       "mode": "0o644"
     },
     {
