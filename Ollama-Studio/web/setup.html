@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Instalar Ollama Studio</title>
+  <link rel="stylesheet" href="/setup.css">
+  <script src="/session.js" defer></script>
+  <script src="/setup.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1>Ollama Studio <span id="version"></span></h1>
+    <p>Instala o administra una copia privada. La carpeta elegida contendrá todos los componentes y los datos de Studio.</p>
+    <form id="setup">
+      <fieldset>
+        <legend>Ubicación y perfil</legend>
+        <label for="destination">Carpeta padre</label>
+        <div class="buttons"><input id="destination" placeholder="Carpeta personal si se deja vacío"><button id="browse" type="button">Elegir carpeta</button></div>
+        <div id="directoryPicker" hidden><p id="directoryPath"></p><div class="buttons"><button id="folderUp" type="button">Subir</button><button id="folderUse" type="button">Usar esta carpeta</button></div><div id="directoryEntries"></div></div>
+        <label for="profile">Tipo de instalación</label>
+        <select id="profile"><option value="base">Solo base</option><option value="recommended" selected>Recomendada</option><option value="complete">Completa</option><option value="custom">Personalizada</option></select>
+        <p id="inventoryText" role="status"></p><p id="diskPlan"></p>
+        <details><summary>Migrar una instalación 3.8.1</summary>
+          <label for="legacy">Ruta de la copia anterior, detenida</label>
+          <input id="legacy" autocomplete="off" placeholder="/ruta/anterior/Ollama-Studio" aria-describedby="legacyHelp">
+          <p id="legacyHelp">Elige un destino nuevo. Se transfieren modelos, datos y proyectos internos, y se conserva la copia anterior para poder volver a usarla.</p>
+        </details>
+        <details><summary>Herramientas detectadas en el sistema</summary><p id="systemTools"></p></details>
+      </fieldset>
+      <fieldset id="components">
+        <legend>Componentes</legend>
+        <label><input type="checkbox" checked disabled> Entorno base
+          <small>Python, PDF con texto, búsqueda web, JavaScript y pruebas aisladas.</small>
+        </label>
+        <label><input id="engine" type="checkbox" checked> Motor Ollama
+          <small>Necesario para usar modelos. La primera descarga del motor en Linux x86-64 ronda 1.65 GB.</small>
+        </label>
+        <label><input id="ocr" type="checkbox"> OCR de escaneos
+          <small>Extrae texto de fotografías y PDF escaneados, en español e inglés.</small>
+        </label>
+        <label><input id="developer" type="checkbox"> Herramientas de desarrollo adicionales
+          <small>Git, PHP y compilación de COBOL en x86-64.</small>
+        </label>
+      </fieldset>
+      <details id="modelsPanel"><summary>Elegir modelos para este equipo</summary><p id="setupGpu"></p><div id="setupModels"></div></details>
+      <details id="maintenance"><summary>Mantenimiento y almacenamiento</summary>
+        <div class="buttons setup-actions"><button type="button" id="verify">Verificar instalación</button><button type="button" id="repair">Reparar componentes</button><button type="button" id="scan">Medir almacenamiento</button><button type="button" id="diagnostic">Exportar diagnóstico</button></div>
+        <p id="storageSummary" role="status"></p><dl id="storageDetails"></dl>
+        <label for="changeProfile">Cambiar módulos</label>
+        <select id="changeProfile"><option value="base">Solo base</option><option value="ocr">Base y OCR</option><option value="developer">Base y desarrollo</option><option value="extended">Todos</option></select>
+        <button id="applyProfile" type="button">Aplicar perfil</button>
+        <details><summary>Actualizar o volver a una generación anterior</summary>
+          <label for="packagePath">Ruta absoluta de un ZIP local de Ollama Studio</label>
+          <input id="packagePath" autocomplete="off" placeholder="/ruta/Ollama-Studio-Portable.zip">
+          <div class="buttons setup-actions"><button type="button" id="previewUpdate">Revisar paquete</button><button type="button" id="applyUpdate" hidden>Activar generación</button><button type="button" id="rollback">Revertir actualización</button></div>
+          <p id="updateDetails" role="status"></p>
+          <label for="trustedUpdateHash">SHA-256 de la publicación</label>
+          <input id="trustedUpdateHash" autocomplete="off" spellcheck="false" maxlength="64">
+          <button type="button" id="recoverUpdate">Revisar preparación interrumpida</button>
+        </details>
+        <details><summary>Limpieza y modelos instalados</summary>
+          <label for="cleanupCategory">Categoría para retirar</label>
+          <select id="cleanupCategory"><option value="cache">Cachés</option><option value="environment_backups">Respaldos de entornos</option><option value="downloads">Descargas del instalador</option><option value="tmp">Temporales</option><option value="old_generations">Generaciones obsoletas</option><option value="logs">Registros</option><option value="trash">Papelera</option><option value="conversations">Conversaciones</option><option value="attachments">Adjuntos</option><option value="backups">Respaldos de trabajos</option></select>
+          <button id="cleanupApply" type="button">Revisar y limpiar</button>
+          <div id="removeModels"></div>
+        </details>
+        <details id="backupPanel"><summary>Conservar y restaurar datos</summary>
+          <label for="backupPath">Ruta absoluta del respaldo fuera de la instalación</label>
+          <input id="backupPath" aria-describedby="backupHelp" autocomplete="off" spellcheck="false">
+          <p id="backupHelp">Para exportar, indica una carpeta nueva en un directorio existente. Conserva la huella del recibo para restaurar.</p>
+          <fieldset id="backupCategories"><legend>Datos que quieres exportar</legend>
+            <label><input type="checkbox" value="models"> Modelos</label>
+            <label><input type="checkbox" value="conversations"> Conversaciones</label>
+            <label><input type="checkbox" value="attachments"> Adjuntos</label>
+            <label><input type="checkbox" value="projects"> Proyectos internos</label>
+            <label><input type="checkbox" value="settings"> Preferencias y configuración</label>
+            <label><input type="checkbox" value="backups"> Respaldos de trabajos</label>
+            <label><input type="checkbox" value="trash"> Papelera</label>
+          </fieldset>
+          <button id="exportBackup" type="button">Exportar selección</button>
+          <label for="backupDigest">Huella SHA-256 del recibo</label>
+          <input id="backupDigest" autocomplete="off" spellcheck="false" maxlength="64">
+          <label for="restoreCategory">Categoría para restaurar</label>
+          <select id="restoreCategory"><option value="models">Modelos</option><option value="conversations">Conversaciones</option>
+            <option value="attachments">Adjuntos</option><option value="projects">Proyectos internos</option>
+            <option value="settings">Preferencias y configuración</option><option value="backups">Respaldos de trabajos</option>
+            <option value="trash">Papelera</option></select>
+          <button id="restoreBackup" type="button">Restaurar en una categoría vacía</button>
+          <p id="backupResult" role="status"></p>
+        </details>
+        <section class="danger" aria-labelledby="removeTitle">
+          <h2 id="removeTitle">Desinstalar</h2>
+          <label><input type="checkbox" id="keepProjects"> Conservar código y proyectos internos</label>
+          <button id="uninstallPlan" type="button">Revisar eliminación completa</button>
+          <pre id="uninstallDetails" hidden></pre>
+          <div id="confirmScope" hidden>
+            <label for="confirmRoot">Escribe la ruta absoluta indicada arriba</label>
+            <input id="confirmRoot" autocomplete="off" spellcheck="false">
+            <div class="buttons setup-actions"><button id="uninstallCommit" class="destructive" type="button" disabled>Eliminar esta instalación</button><button id="uninstallCancel" type="button">Volver</button></div>
+          </div>
+        </section>
+      </details>
+      <div class="buttons setup-actions">
+        <button id="install" type="submit">Instalar</button>
+        <button id="launchStudio" type="button">Abrir Studio</button><button id="close" type="button">Cerrar instalador</button>
+      </div>
+    </form>
+    <section aria-labelledby="status-heading">
+      <h2 id="status-heading">Progreso</h2>
+      <p id="status" role="status">Listo para instalar.</p>
+      <button id="cancelOperation" type="button" hidden>Cancelar operación</button>
+      <progress id="progress" max="100" hidden aria-label="Progreso de instalación"></progress>
+      <p id="detail" hidden></p><p id="liveTime" hidden></p><p id="installedLocation" hidden></p>
+      <details>
+        <summary>Detalles de instalación</summary>
+        <pre id="log">Aún no hay actividad.</pre>
+      </details>
+    </section>
+  </main>
+</body>
+</html>

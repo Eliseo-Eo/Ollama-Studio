@@ -1,0 +1,8 @@
+"""One contract for exported and imported project archives."""
+MAX_ARCHIVE_BYTES = 10 * 1024 * 1024
+MAX_EXPANDED_BYTES = 100 * 1024 * 1024
+MAX_FILES = 2_000
+MAX_ENTRIES = 4_000
+MAX_RATIO = 250
+MAX_PATH_DEPTH = 30
+MAX_COMPONENT_CHARS = 240
