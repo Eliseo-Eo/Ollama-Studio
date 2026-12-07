@@ -169,7 +169,7 @@ class DesktopTests(unittest.TestCase):
     def test_desktop_mutations_require_local_token(self):
         for route,data in [('/api/project/checkpoint',{'project':self.project_id}),('/api/integrations',{'web_provider':'ddgs'}),('/api/conversation/import',{})]:
             code,_=self.request('POST',route,data,token=False)
-            self.assertEqual(code,403)
+            self.assertEqual(code,401)
 
     def test_runtime_has_cpu_ram_and_gpus(self):
         code,result=self.request('GET','/api/runtime')

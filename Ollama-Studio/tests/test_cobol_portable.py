@@ -1,7 +1,6 @@
 """Private COBOL toolchain discovery and readonly sandbox paths."""
 import os
 from pathlib import Path
-import shlex
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -87,9 +86,27 @@ class PortableCobolTests(unittest.TestCase):
                 self.assertIn('--unshare-all', cmd)
                 self.assertIn('--seccomp', cmd)
                 if compiling:
-                    self.assertEqual(cmd[cmd.index('COB_CC') + 1], shlex.quote(programs['gcc']))
+                    self.assertEqual(cmd[cmd.index('COB_CC') + 1], '/studio-toolchain/bin/x86_64-conda-linux-gnu-cc')
                     self.assertIn(str(self.prefix / 'share/gnucobol/config'), cmd)
                     self.assertIn(str(self.prefix / 'share/gnucobol/copy'), cmd)
+
+
+    def test_space_in_private_prefix_is_replaced_only_in_sandbox_specs_copy(self):
+        programs = {name:str(self.executable(name)) for name in ('cobc','bwrap','prlimit','sh')}
+        programs['gcc'] = str(self.executable('x86_64-conda-linux-gnu-cc'))
+        specs = self.prefix/'lib/gcc/x86_64-conda-linux-gnu/test/specs'
+        specs.parent.mkdir(parents=True)
+        original = f"*link:\n-L{self.prefix}/lib\n"
+        specs.write_text(original)
+        out = self.root/'out'
+        out.mkdir()
+        arguments = runner._sandbox_command(programs, sources=self.root/'snapshot', output=out,
+            source_path='programa.cob', seccomp_fd=7, info_fd=8, compiling=True)
+        (copy,) = out.glob('compiler-*.specs')
+        self.assertIn(str(copy), arguments)
+        self.assertIn('-L/studio-toolchain/lib', copy.read_text())
+        self.assertEqual(specs.read_text(), original)
+
 
 
 if __name__ == '__main__':

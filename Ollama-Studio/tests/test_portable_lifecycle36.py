@@ -17,8 +17,7 @@ from unittest.mock import patch
 
 import portable_runtime as runtime
 import portable_uninstall as removal
-
-ROOT=Path(__file__).resolve().parents[1]
+from identity_fixture382 import prepared
 
 
 class PortableLifecycle36Tests(unittest.TestCase):
@@ -26,12 +25,16 @@ class PortableLifecycle36Tests(unittest.TestCase):
         self.temp=tempfile.TemporaryDirectory(prefix='studio-lifecycle36-')
         self.addCleanup(self.temp.cleanup)
         self.base=Path(self.temp.name)
-        self.root=self.base/'Ollama-Studio con espacios';self.root.mkdir()
-        for name in ('PORTABLE','INICIAR.sh','DETENER.sh','portable_runtime.py','DESINSTALAR.sh','portable_fallback.sh'):
-            shutil.copy2(ROOT/name,self.root/name)
+        self.root=self.base/'Ollama-Studio con espacios'
+        prepared(self.root)
         self.paths=runtime.layout(self.root)
         self.outside=self.base/'trabajo externo';self.outside.mkdir()
         (self.outside/'conservar.txt').write_text('trabajo externo intacto')
+
+    def uninstall(self, *, keep_projects=False):
+        plans = removal.UninstallPlans()
+        plan = plans.issue(self.root, keep_projects=keep_projects)
+        return plans.consume(plan['operation_id'], self.root, str(self.root), keep_projects)
 
     def sleeper(self, **kwargs):
         process=subprocess.Popen([sys.executable,'-c','import time; time.sleep(30)'],**kwargs)
@@ -124,7 +127,7 @@ class PortableLifecycle36Tests(unittest.TestCase):
         self.assertFalse(manifest['global_changes']);self.assertEqual(manifest['managed_installation'],'.portable')
         manifest['managed_installation']=str(self.outside)
         runtime.atomic_json(self.paths['base']/'install-manifest.json',manifest)
-        removal.uninstall(self.root,keep_projects=True)
+        self.uninstall(keep_projects=True)
         self.assertFalse(self.paths['base'].exists())
         self.assertTrue((self.outside/'conservar.txt').is_file())
 
@@ -139,17 +142,17 @@ class PortableLifecycle36Tests(unittest.TestCase):
     def test_keep_projects_removes_dependencies_and_data_but_keeps_work(self):
         work=self.paths['project']/'my-code.py';work.write_text('print("keep")')
         (self.paths['cache']/'outside').symlink_to(self.outside,target_is_directory=True)
-        removal.uninstall(self.root,keep_projects=True)
+        self.uninstall(keep_projects=True)
         self.assertEqual(work.read_text(),'print("keep")')
         self.assertFalse(self.paths['base'].exists())
         self.assertTrue((self.root/'INICIAR.sh').is_file())
         self.assertTrue((self.outside/'conservar.txt').is_file())
         # Repeating the same operation is harmless even before reinstalling.
-        removal.uninstall(self.root,keep_projects=True)
+        self.uninstall(keep_projects=True)
 
     def test_full_removal_preserves_external_project_link_target(self):
         (self.paths['projects']/'external').symlink_to(self.outside,target_is_directory=True)
-        removal.uninstall(self.root)
+        self.uninstall()
         self.assertFalse(self.root.exists())
         self.assertTrue((self.outside/'conservar.txt').is_file())
 
@@ -158,17 +161,17 @@ class PortableLifecycle36Tests(unittest.TestCase):
         with self.assertRaises(runtime.PortableError):removal.plan(alias)
         self.assertTrue(self.root.exists())
         shutil.rmtree(self.paths['base']);self.paths['base'].symlink_to(self.outside,target_is_directory=True)
-        with self.assertRaises(runtime.PortableError):removal.uninstall(self.root)
+        with self.assertRaises(runtime.PortableError):self.uninstall()
         self.assertTrue((self.outside/'conservar.txt').is_file())
 
     def test_interrupted_uninstall_guard_can_resume_but_active_guard_blocks(self):
         guard=self.root/'.studio-uninstalling'
         identity=runtime.process_identity(os.getpid())
         guard.write_text(str(os.getpid())+' '+identity['start_ticks']+'\n')
-        with self.assertRaises(runtime.PortableError):removal.uninstall(self.root,keep_projects=True)
+        with self.assertRaises(runtime.PortableError):self.uninstall(keep_projects=True)
         self.assertTrue(self.paths['base'].is_dir())
         guard.write_text('999999999 1\n')
-        removal.uninstall(self.root,keep_projects=True)
+        self.uninstall(keep_projects=True)
         self.assertFalse(guard.exists());self.assertFalse(self.paths['base'].exists())
 
     def test_nested_filesystem_mount_is_rejected_before_deletion(self):
@@ -180,18 +183,24 @@ class PortableLifecycle36Tests(unittest.TestCase):
     def shell(self,*args):
         return subprocess.run(['/bin/bash',str(self.root/'DESINSTALAR.sh'),*args],capture_output=True,text=True,timeout=20)
 
-    def test_no_python_uninstaller_preview_and_confirmation_guard(self):
+    def test_no_private_python_uninstaller_preview_and_confirmation_guard(self):
         result=self.shell('--preview');self.assertEqual(result.returncode,0,result.stdout+result.stderr)
         self.assertTrue(self.paths['base'].is_dir())
         result=self.shell('--all','--yes');self.assertEqual(result.returncode,2)
         self.assertTrue(self.root.exists())
 
-    def test_no_python_uninstaller_keep_and_full_modes(self):
+    def confirm_shell(self, mode):
+        plan = self.shell(mode, '--preview', '--save-plan')
+        self.assertEqual(plan.returncode, 0, plan.stdout + plan.stderr)
+        operation = json.loads(plan.stdout)['operation_id']
+        return self.shell(mode, '--yes', '--confirm-root', str(self.root), '--plan-id', operation)
+
+    def test_no_private_python_uninstaller_keep_and_full_modes(self):
         work=self.paths['project']/'keep.txt';work.write_text('keep')
-        result=self.shell('--keep-projects','--yes','--confirm-root',str(self.root))
+        result=self.confirm_shell('--keep-projects')
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
         self.assertFalse(self.paths['base'].exists());self.assertEqual(work.read_text(),'keep')
-        result=self.shell('--all','--yes','--confirm-root',str(self.root))
+        result=self.confirm_shell('--all')
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
         self.assertFalse(self.root.exists());self.assertTrue((self.outside/'conservar.txt').is_file())
 
@@ -217,8 +226,8 @@ class PortableLifecycle36Tests(unittest.TestCase):
 
     def test_python_and_shell_uninstall_respect_root_lifecycle_lock(self):
         with runtime.FolderLock(self.paths):
-            with self.assertRaises(runtime.PortableError):removal.uninstall(self.root,keep_projects=True)
-            result=self.shell('--keep-projects','--yes','--confirm-root',str(self.root))
+            with self.assertRaises(runtime.PortableError):self.uninstall(keep_projects=True)
+            result=self.confirm_shell('--keep-projects')
             self.assertEqual(result.returncode,2,result.stdout+result.stderr)
         self.assertTrue(self.paths['base'].is_dir())
         self.assertFalse((self.root/'.studio-uninstalling').exists())
@@ -226,8 +235,8 @@ class PortableLifecycle36Tests(unittest.TestCase):
     def test_python_and_shell_uninstall_reject_active_setup_lock(self):
         setup=self.paths['base']/'setup.lock';setup.mkdir()
         (setup/'pid').write_text(str(os.getpid())+'\n')
-        with self.assertRaises(runtime.PortableError):removal.uninstall(self.root,keep_projects=True)
-        result=self.shell('--keep-projects','--yes','--confirm-root',str(self.root))
+        with self.assertRaises(runtime.PortableError):self.uninstall(keep_projects=True)
+        result=self.confirm_shell('--keep-projects')
         self.assertEqual(result.returncode,2,result.stdout+result.stderr)
         self.assertTrue(self.paths['base'].is_dir())
         self.assertFalse((self.root/'.studio-uninstalling').exists())

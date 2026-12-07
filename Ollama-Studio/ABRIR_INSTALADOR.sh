@@ -15,11 +15,39 @@ if [[ $EUID -eq 0 ]]; then
   printf '%s\n' 'Abre el instalador con tu usuario normal.' >&2
   exit 1
 fi
+if [[ $CHECK == false || $FORCE_BOOTSTRAP == true ]]; then
+  scratch=$(mktemp -d /tmp/ollama-studio-setup.XXXXXXXX)
+  cleanup() { rm -rf --one-file-system -- "$scratch"; }
+  trap cleanup EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  mkdir -m 700 -- "$scratch/home" "$scratch/tmp" "$scratch/runtime"
+fi
+run_setup() {
+  # Replace the shell that reads this file. The successor runs from an in-memory
+  # command, so it holds no installation script open while Python removes it.
+  exec env -u BASH_ENV -u ENV -u LD_PRELOAD -u LD_LIBRARY_PATH /bin/bash -c '
+    set -euo pipefail
+    scratch=$1
+    cd -- "$scratch"
+    cleanup() { rm -rf --one-file-system -- "$scratch"; }
+    trap cleanup EXIT
+    trap "exit 130" INT
+    trap "exit 143" TERM
+    env -u PYTHONHOME -u PYTHONPATH \
+      "STUDIO_USER_HOME=$4" "STUDIO_DESKTOP_RUNTIME=$5" \
+      HOME="$scratch/home" TMPDIR="$scratch/tmp" TMP="$scratch/tmp" TEMP="$scratch/tmp" \
+      XDG_CACHE_HOME="$scratch/cache" XDG_CONFIG_HOME="$scratch/config" \
+      XDG_DATA_HOME="$scratch/data" XDG_STATE_HOME="$scratch/state" XDG_RUNTIME_DIR="$scratch/runtime" \
+      "$2" -I -B "$3"
+  ' studio-setup "$scratch" "$1" "$STUDIO_DIR/tools/setup_server.py" "${STUDIO_USER_HOME:-$HOME}" "${XDG_RUNTIME_DIR:-}"
+}
 if [[ $FORCE_BOOTSTRAP == false ]]; then
   for python in "$STUDIO_DIR/.portable/env/bin/python" /usr/bin/python3 /usr/local/bin/python3; do
     if [[ -x "$python" ]] && "$python" -I -B -c 'import sys; assert sys.version_info >= (3, 10)' >/dev/null 2>&1; then
       [[ $CHECK == false ]] || { printf '%s\n' 'Intérprete disponible para el instalador.'; exit 0; }
-      exec "$python" -I -B "$STUDIO_DIR/tools/setup_server.py"
+      run_setup "$python"
+      exit $?
     fi
   done
 fi
@@ -33,21 +61,20 @@ manager="$STUDIO_DIR/bootstrap/$asset"
 [[ -x $manager && ! -L $manager && ! -L "$STUDIO_DIR/bootstrap" ]] || exit 2
 hash=$(sha256sum -- "$manager")
 [[ ${hash%% *} == "$expected" ]] || { printf '%s\n' 'Falló la huella del gestor de instalación.' >&2; exit 2; }
-scratch=$(mktemp -d "$STUDIO_DIR/.instalador-web-XXXXXX")
-cleanup() { rm -rf -- "$scratch"; }
-trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-mkdir -p -- "$scratch/home" "$scratch/tmp"
+if [[ -z ${scratch:-} ]]; then
+  scratch=$(mktemp -d /tmp/ollama-studio-setup.XXXXXXXX)
+  trap 'rm -rf --one-file-system -- "$scratch"' EXIT
+  mkdir -m 700 -- "$scratch/home" "$scratch/tmp" "$scratch/runtime"
+fi
 printf '%s\n' 'Preparando temporalmente el intérprete del instalador web. El destino se elegirá en el navegador.'
 env -u PYTHONHOME -u PYTHONPATH -u LD_LIBRARY_PATH -u LD_PRELOAD \
   HOME="$scratch/home" XDG_CACHE_HOME="$scratch/cache" XDG_CONFIG_HOME="$scratch/config" \
-  XDG_DATA_HOME="$scratch/data" XDG_STATE_HOME="$scratch/state" TMPDIR="$scratch/tmp" \
+  XDG_DATA_HOME="$scratch/data" XDG_STATE_HOME="$scratch/state" XDG_RUNTIME_DIR="$scratch/runtime" TMPDIR="$scratch/tmp" \
   "$manager" --no-rc create --yes --no-shortcuts --root-prefix "$scratch/mamba" \
   --prefix "$scratch/python" --override-channels --channel https://conda.anaconda.org/conda-forge \
   --strict-channel-priority python=3.12
 if [[ $CHECK == true ]]; then
   "$scratch/python/bin/python" -I -B -c 'import http.server; print("Intérprete temporal comprobado.")'
 else
-  "$scratch/python/bin/python" -I -B "$STUDIO_DIR/tools/setup_server.py"
+  run_setup "$scratch/python/bin/python"
 fi

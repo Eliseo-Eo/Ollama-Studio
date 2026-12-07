@@ -51,7 +51,7 @@ class DownloadsHttpTests(unittest.TestCase):
         self.assertFalse(self.app.downloads.jobs)
 
     def test_pull_requires_session_and_catalogue_tag(self):
-        for data, token, expected in [({'model': TAG}, False, 403),
+        for data, token, expected in [({'model': TAG}, False, 401),
                                       ({'model': 'fake:cloud'}, True, 400),
                                       ({'model': TAG, 'path': '/tmp'}, True, 400),
                                       ({'model': 1}, True, 400)]:

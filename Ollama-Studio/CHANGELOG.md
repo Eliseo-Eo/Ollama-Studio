@@ -1,5 +1,13 @@
 # Cambios
 
+## 3.8.2 · Base, seguridad y mantenimiento portable (candidata)
+
+- Identidad por instalación ligada al directorio. Confirmación de eliminación de uso único, protección de la distribución y cierre del asistente tras el recibo.
+- Sesiones autorizadas para la API de Studio y el asistente, incluida la descarga de archivos.
+- Instalador con cancelación, progreso en bytes cuando está disponible y comprobación real de funcionamiento.
+- Almacenamiento por categorías, preparación de generaciones compatibles, reversión y migración explícita desde 3.8.1 a una ubicación nueva.
+- Historial paginado, mejoras de teclado, contraste y tamaños de pantalla, menos sondeo y preservación de métricas medidas por Ollama.
+
 ## 3.8.1 · Clima y entregables web
 
 - Pronósticos por ciudad con Open-Meteo, independientes del buscador general.

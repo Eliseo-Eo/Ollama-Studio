@@ -57,11 +57,13 @@ class PreferenceTests(unittest.TestCase):
         thread = threading.Thread(target=lambda: server.serve_forever(poll_interval=.01), daemon=True)
         thread.start()
         try:
-            for valid, expected_code in [(False, 403), (True, 200)]:
+            origin = 'http://127.0.0.1:' + str(server.server_address[1])
+            access = server.sessions.exchange(server.sessions.issue(origin), origin)
+            for valid, expected_code in [(False, 401), (True, 200)]:
                 conn = http.client.HTTPConnection(*server.server_address, timeout=5)
                 headers = {'Content-Type': 'application/json'}
                 if valid:
-                    headers['X-Studio-Token'] = self.app.token
+                    headers['X-Studio-Session'] = access
                 conn.request('POST', '/api/preferences', json.dumps({'theme': 'light'}), headers)
                 result = conn.getresponse()
                 result.read()

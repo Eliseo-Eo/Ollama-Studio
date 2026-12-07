@@ -37,7 +37,9 @@ COMPILE_TIMEOUT = 20
 EXECUTION_TIMEOUT = 6
 _RUN_LOCK = threading.Lock()
 _SYSTEM_PATH = '/usr/bin:/bin'
-_APP_ROOT = Path(__file__).resolve().parent
+from release_activation import installation_root
+
+_APP_ROOT = installation_root(Path(__file__).resolve().parent)
 
 
 def _portable_prefix():
@@ -238,8 +240,28 @@ def _sandbox_command(programs, *, sources, output, source_path, seccomp_fd, info
                      '/usr/share/gnucobol', '/usr/share/gnucobol3', '/etc/gnucobol', '/etc/gnucobol3']:
             if Path(path).exists():
                 cmd += ['--ro-bind', path, path]
-        cmd += ['--setenv', 'COB_CC', shlex.quote(programs['gcc']), '--proc', '/proc']
+        compiler = programs['gcc']
+        if prefix and Path(compiler).is_relative_to(prefix):
+            compiler = str(Path('/studio-toolchain') / Path(compiler).relative_to(prefix))
+        cmd += ['--setenv', 'COB_CC', shlex.quote(compiler), '--proc', '/proc']
         if prefix:
+            # Conda substitutes its installation prefix into compiler flags.
+            # Reconstruct the trusted paths as separate, quoted shell arguments.
+            cmd += ['--ro-bind', str(prefix), '/studio-toolchain']
+            # Conda GCC's private specs may include an unescaped installation prefix.
+            # Overlay that trusted package file inside the sandbox; leave the original intact.
+            if any(char.isspace() for char in str(prefix)):
+                for specs in sorted((prefix/'lib/gcc').glob('*/*/specs')):
+                    if not specs.is_file() or specs.resolve() != specs or specs.stat().st_size > 256 * 1024:
+                        raise ValueError('No se puede comprobar la configuración privada del compilador C.')
+                    local_copy = output / ('compiler-' + str(len(cmd)) + '.specs')
+                    local_copy.write_bytes(specs.read_bytes().replace(os.fsencode(prefix), b'/studio-toolchain'))
+                    alias = Path('/studio-toolchain') / specs.relative_to(prefix)
+                    cmd += ['--ro-bind', str(local_copy), str(specs), '--ro-bind', str(local_copy), str(alias)]
+            compile_flags = '-std=gnu17 -O2 -fPIC -fstack-protector-strong -D_FORTIFY_SOURCE=2 -I/studio-toolchain/include'
+            linker_flags = '-Wl,-z,relro -Wl,-z,now -L/studio-toolchain/lib'
+            cmd += ['--setenv', 'COB_CFLAGS', compile_flags,
+                    '--setenv', 'COB_LDFLAGS', linker_flags, '--setenv', 'COB_LIBS', '-lcob']
             for variable, directory in [('COB_CONFIG_DIR', prefix / 'share/gnucobol/config'),
                                         ('COB_COPY_DIR', prefix / 'share/gnucobol/copy')]:
                 if directory.is_dir():
@@ -307,7 +329,11 @@ def _bounded(command, *, stdin_text, pass_fds=(), info_read=None, close_after_st
                     break
                 if artifact_dir is not None:
                     files = list(artifact_dir.iterdir())
-                    if len(files) > 32 or sum(item.lstat().st_size for item in files) > 2 * MAX_BINARY:
+                    size = 0
+                    for item in files:
+                        with contextlib.suppress(FileNotFoundError):
+                            size += item.lstat().st_size
+                    if len(files) > 32 or size > 2 * MAX_BINARY:
                         result['limit_reason'] = 'artifact_size'
                         break
                 for key, _ in selector.select(0.05):

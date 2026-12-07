@@ -22,3 +22,23 @@ pre {white-space:pre-wrap; overflow-wrap:anywhere; overflow:auto; max-height:16r
 [hidden] {display:none!important}
 
 #destination {flex:1;min-width:13rem}#destination,select{font:inherit;background:#10121b;color:#f2f2fb;border:1px solid #535b78;border-radius:.5rem;padding:.45rem .65rem}#directoryEntries{display:flex;flex-wrap:wrap;gap:.4rem;max-height:12rem;overflow:auto}#setupModels{display:grid;gap:.8rem;max-height:20rem;overflow:auto}.setup-actions{margin-top:1rem}
+
+input:not([type="checkbox"]) {width:100%;min-width:0;max-width:100%;font:inherit;color:inherit;background:#10121b;border:1px solid #7380a1;border-radius:.5rem;padding:.45rem .65rem}
+#destination {width:auto;min-width:10rem}
+#version {font-size:.45em;color:#cbc2ff;white-space:nowrap}
+#maintenance {margin:1rem 0}
+#storageDetails {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);gap:.4rem .8rem;margin:0}
+dd {margin:0;color:#d3d6eb}
+section.danger {margin-top:1.15rem;border-color:#865260;background:#251e2a}
+.destructive {background:#8a304a;border-color:#e68197;color:white}
+:focus-visible {outline:3px solid #d8cbff;outline-offset:3px}
+button:disabled {opacity:.65}
+#updateDetails,#directoryPath,#inventoryText,#installedLocation {overflow-wrap:anywhere}
+@media(max-width:435px) {
+  main {padding:0 .8rem}
+  fieldset,section {padding:.75rem}
+  .buttons {gap:.5rem}
+  .buttons > button {max-width:100%}
+  #storageDetails {display:block}
+  dd {margin-bottom:.5rem}
+}

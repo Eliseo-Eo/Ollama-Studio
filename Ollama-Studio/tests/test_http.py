@@ -73,9 +73,13 @@ class HttpTests(unittest.TestCase):
         self.thread = threading.Thread(target=lambda: self.server.serve_forever(poll_interval=0.01), daemon=True)
         self.thread.start()
         self.addCleanup(self.close_server)
+        code, access = self.request('POST', '/api/session',
+                                    {'code': self.server.sessions.issue(self.origin)}, token=False)
+        self.assertEqual(code, 200)
+        self.token = access['session']
         code, bootstrap = self.request('GET', '/api/bootstrap')
         self.assertEqual(code, 200)
-        self.token = bootstrap['token']
+        self.assertNotIn('token', bootstrap)
         self.project_id = bootstrap['project']['id']
 
     def close_server(self):
@@ -93,7 +97,7 @@ class HttpTests(unittest.TestCase):
         else:
             body = None
         if token and getattr(self, 'token', None):
-            extra['X-Studio-Token'] = self.token
+            extra['X-Studio-Session'] = self.token
         extra.update(headers or {})
         connection = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
         try:
@@ -154,7 +158,7 @@ class HttpTests(unittest.TestCase):
 
     def test_missing_token_cross_origin_host_and_fetch_site_are_blocked(self):
         code, value = self.request('POST', '/api/project', {'path': str(self.project)}, token=False)
-        self.assertEqual(code, 403)
+        self.assertEqual(code, 401)
         for headers in [{'Origin': 'https://evil.example'}, {'Host': 'evil.example'}, {'Sec-Fetch-Site': 'cross-site'}]:
             with self.subTest(headers=headers):
                 code, _ = self.request('GET', '/api/bootstrap', headers=headers)

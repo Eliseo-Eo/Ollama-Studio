@@ -652,7 +652,7 @@ def run_worker(payload, stop=None):
     _cancelled(stop)
     worker = Path(__file__).with_name("web_search_worker.py")
     env = {"PATH": os.defpath, "LANG": "C.UTF-8", "PYTHONUTF8": "1"}
-    process = subprocess.Popen([sys.executable, "-I", str(worker)], stdin=subprocess.PIPE,
+    process = subprocess.Popen([sys.executable, "-I", "-B", str(worker)], stdin=subprocess.PIPE,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, start_new_session=True)
     selector = selectors.DefaultSelector()
     output, errors = bytearray(), bytearray()

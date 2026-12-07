@@ -42,5 +42,6 @@ exec env -u PYTHONHOME -u PYTHONPATH -u LD_PRELOAD -u LD_LIBRARY_PATH \
   STUDIO_USER_HOME="${STUDIO_USER_HOME:-$HOME}" HOME="$STUDIO_DIR/.portable/home" \
   XDG_CACHE_HOME="$STUDIO_DIR/.portable/cache" XDG_CONFIG_HOME="$STUDIO_DIR/.portable/config" \
   XDG_DATA_HOME="$STUDIO_DIR/.portable/data/xdg" XDG_STATE_HOME="$STUDIO_DIR/.portable/data/xdg-state" \
+  XDG_RUNTIME_DIR="$STUDIO_DIR/.portable/xdg-runtime" \
   TMPDIR="$STUDIO_DIR/.portable/tmp" TMP="$STUDIO_DIR/.portable/tmp" TEMP="$STUDIO_DIR/.portable/tmp" \
   "$STUDIO_DIR/.portable/env/bin/python" -s -B "$STUDIO_DIR/portable_runtime.py" "${RUNTIME_ARGS[@]}"

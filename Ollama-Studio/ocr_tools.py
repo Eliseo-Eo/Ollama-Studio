@@ -95,7 +95,7 @@ def extract_ocr(data: bytes, extension: str, *, stop=None) -> dict:
         source = Path(folder) / ('source' + extension)
         source.write_bytes(data)
         process = subprocess.Popen(
-            [sys.executable, '-I', str(WORKER_PATH), '--worker', str(source), extension],
+            [sys.executable, '-I', '-B', str(WORKER_PATH), '--worker', str(source), extension],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             start_new_session=(os.name == 'posix'))
         result = _wait_worker(process, stop=stop)

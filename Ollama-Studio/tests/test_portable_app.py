@@ -22,7 +22,8 @@ class PortableAppTests(unittest.TestCase):
     def app(self, root, **kwargs):
         root.mkdir(parents=True, exist_ok=True)
         (root / 'PORTABLE').write_text('portable', encoding='utf-8')
-        with patch('ollama_studio.ROOT', root), patch('ollama_studio.folder_hint', return_value=str(self.base)):
+        with patch('ollama_studio.ROOT', root), patch('ollama_studio.INSTALL_ROOT', root), \
+                patch('ollama_studio.folder_hint', return_value=str(self.base)):
             instance = App(root / '.portable/data', LocalClient(), **kwargs)
         self.addCleanup(instance.downloads.close)
         return instance

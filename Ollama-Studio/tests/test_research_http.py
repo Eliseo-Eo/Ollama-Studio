@@ -146,7 +146,7 @@ class ResearchHttpTests(unittest.TestCase):
 
     def test_web_diagnosis_requires_session_and_rejects_arbitrary_input(self):
         code, _ = self.request('POST', '/api/web/diagnose', {}, token=False)
-        self.assertEqual(code, 403)
+        self.assertEqual(code, 401)
         with patch('desktop_features.WebTools') as factory:
             code, _ = self.request('POST', '/api/web/diagnose', {'url': 'http://localhost/private'})
             self.assertEqual(code, 400)

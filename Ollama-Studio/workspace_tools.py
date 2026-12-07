@@ -24,6 +24,7 @@ import time
 import uuid
 
 from attachments import extract_attachment
+from release_activation import installation_root
 from cobol_runner import MAX_SNAPSHOT as MAX_COBOL_SNAPSHOT, run_cobol
 from process_limits import DEFAULT_LIMITS, TreeBudget, effective_limits, process_start, signal_identity, CLEANUP_SECONDS
 
@@ -91,7 +92,7 @@ def safe_component(name):
 def validate_root(path):
     p = Path(path).expanduser()
     if not p.is_absolute():
-        raise ValueError('Elige una carpeta con ruta completa, por ejemplo /home/cheo/Desktop.')
+        raise ValueError('Elige una carpeta con ruta completa, por ejemplo /home/usuario/Proyectos.')
     p = p.resolve(strict=True)
     if not p.is_dir():
         raise ValueError('La ruta no es una carpeta.')
@@ -640,7 +641,7 @@ def sandbox_prefix(exe):
         if Path(path).exists():
             cmd += ['--ro-bind', path, path]
     portable = os.environ.get('STUDIO_PORTABLE_ROOT')
-    if portable and Path(portable).resolve() == Path(__file__).resolve().parent:
+    if portable and Path(portable).resolve() == installation_root(Path(__file__).resolve().parent):
         runtime = Path(portable) / '.portable/env'
         if runtime.is_dir() and not runtime.is_symlink():
             cmd += ['--ro-bind', str(runtime), str(runtime), '--setenv', 'PATH',
@@ -654,7 +655,7 @@ def bounded_process(cmd, cwd, *, stop=None, timeout=30, limits=None):
     limits = effective_limits(limits)
     env = {'PATH': os.defpath, 'HOME': str(Path.home()), 'LANG': 'C.UTF-8'}
     portable = os.environ.get('STUDIO_PORTABLE_ROOT')
-    if portable and Path(portable).resolve() == Path(__file__).resolve().parent:
+    if portable and Path(portable).resolve() == installation_root(Path(__file__).resolve().parent):
         base = Path(portable) / '.portable'
         env.update({'HOME': str(base / 'home'), 'TMPDIR': str(base / 'tmp'),
                     'XDG_CACHE_HOME': str(base / 'cache'), 'XDG_CONFIG_HOME': str(base / 'config'),
@@ -663,7 +664,7 @@ def bounded_process(cmd, cwd, *, stop=None, timeout=30, limits=None):
     # and its children create new sessions. This also supervises syntax tools
     # whose callers do not request the optional execution resource limits.
     env['STUDIO_LIMIT_PARENT_PID'] = str(os.getpid())
-    cmd = [sys.executable, '-I', str(Path(__file__).with_name('process_limits.py')),
+    cmd = [sys.executable, '-I', '-B', str(Path(__file__).with_name('process_limits.py')),
            json.dumps(limits, separators=(',', ':'))] + list(cmd)
     proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
     identity = process_start(proc.pid)

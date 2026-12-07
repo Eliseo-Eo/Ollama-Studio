@@ -48,7 +48,9 @@ def main():
                                                       args=['--no-sandbox'])
                 page = browser.new_page(viewport={'width': 1440, 'height': 1000}, device_scale_factor=1)
                 page.on('pageerror', lambda exc: errors.append(str(exc)))
-                page.goto('http://127.0.0.1:' + str(server.server_address[1]), wait_until='networkidle')
+                origin = 'http://127.0.0.1:' + str(server.server_address[1])
+                page.goto(server.sessions.launch_url(origin), wait_until='networkidle')
+                assert not page.evaluate('location.hash'), 'The access grant must leave the URL immediately.'
                 page.wait_for_function("document.getElementById('connectionText').textContent.includes('conectado')")
                 page.locator('#topSettings').click()
                 page.locator('#interfaceFont').select_option('large')

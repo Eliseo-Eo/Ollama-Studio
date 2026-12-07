@@ -1,12 +1,18 @@
 """Resolve installer destinations and copy the verified distribution."""
 from __future__ import annotations
 
+from collections import Counter
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
+import stat
 import tempfile
+
+from release_activation import active_code, release_state
 
 
 def recognized(root):
@@ -15,31 +21,46 @@ def recognized(root):
         for name in ('PORTABLE', 'VERSION', 'INSTALAR.sh', 'DESINSTALAR.sh'))
 
 
+def chooser_home():
+    hint = os.environ.get('STUDIO_USER_HOME')
+    return Path(hint).resolve() if hint and Path(hint).is_absolute() else Path.home()
+
+
 def destination(source, folder):
     if folder in (None, ''):
-        return source
+        from installation_identity import classify
+        if classify(source) in ('dedicated', 'adopted'):
+            return source
+        folder = str(chooser_home())
     if not isinstance(folder, str) or len(folder) > 4096 or any(ord(c) < 32 for c in folder):
         raise ValueError('Indica una carpeta de destino válida.')
     parent = Path(folder).expanduser()
-    if not parent.is_absolute():
-        raise ValueError('La carpeta de destino debe ser una ruta absoluta.')
-    parent = parent.resolve(strict=True)
+    if not parent.is_absolute() or parent.resolve(strict=True) != parent:
+        raise ValueError('La carpeta de destino debe ser absoluta, existente y sin enlaces.')
     if not parent.is_dir() or not os.access(parent, os.W_OK | os.X_OK):
         raise ValueError('Elige una carpeta existente donde puedas escribir.')
-    if parent == source or source in parent.parents:
-        raise ValueError('Elige una carpeta fuera de la copia que ejecuta el instalador.')
-    sensitive = tuple(map(Path, ('/etc', '/usr', '/proc', '/dev', '/sys', '/boot', '/var/lib')))
-    if parent == Path('/') or any(parent == item or item in parent.parents for item in sensitive):
+    if recognized(parent):
+        return parent
+    protected = tuple(map(Path, ('/etc', '/usr', '/proc', '/dev', '/sys', '/boot', '/var/lib')))
+    if (parent == Path('/') or source in parent.parents
+            or any(parent == item or item in parent.parents for item in protected)):
         raise ValueError('Elige una carpeta de usuario o una unidad de datos.')
     target = parent / 'Ollama-Studio'
     if target.is_symlink() or (target.exists() and not recognized(target)):
-        raise ValueError('Ya existe un elemento que no es una copia reconocida de Ollama Studio.')
+        raise ValueError('Ya existe un elemento ajeno en el destino. Elige otra carpeta.')
     return target
 
 
-def prepare(source, target):
-    if target == source or recognized(target):
+def prepare(source, target, *, import_from=None, cancel=None):
+    from installation_identity import read_installation, register_staged
+    from project_operations import rename_without_overwrite
+    if recognized(target):
+        if import_from:
+            raise ValueError('La migración necesita un destino nuevo para conservar la instalación anterior.')
+        read_installation(target)
         return target
+    if target == source or target in source.parents:
+        raise ValueError('Elige una raíz dedicada fuera de la distribución.')
     manifest_path = source / 'RELEASE.json'
     if not manifest_path.is_file() or manifest_path.is_symlink():
         raise ValueError('Falta el manifiesto de distribución. Extrae el ZIP completo.')
@@ -72,12 +93,24 @@ def prepare(source, target):
             raise ValueError('La distribución está incompleta.')
         if target.exists() or target.is_symlink():
             raise ValueError('La carpeta de destino cambió durante la copia.')
-        staged.rename(target)
+        if import_from:
+            from legacy_transfer import transfer
+            transfer(import_from, staged, cancel)
+        register_staged(staged, target, manifest)
+        parent_fd = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        staging_fd = os.open(staged.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            rename_without_overwrite(staging_fd, staged.name, parent_fd, target.name)
+            os.fsync(parent_fd)
+        finally:
+            os.close(staging_fd)
+            os.close(parent_fd)
+        read_installation(target)
     return target
 
 
 def folders(raw):
-    current = Path(raw or Path.home()).expanduser().resolve(strict=True)
+    current = Path(raw or chooser_home()).expanduser().resolve(strict=True)
     if not current.is_dir():
         raise ValueError('La ruta no es una carpeta.')
     children = []
@@ -99,50 +132,163 @@ def inventory(target):
     components = {key: all((bins/name).is_file() for name in names)
                   for key, names in requirements.items()}
     components['engine'] = (base/'ollama/bin/ollama').is_file()
-    manifest_root = base/'models/manifests/registry.ollama.ai/library'
-    models = []
-    if manifest_root.is_dir() and base.resolve() == base and manifest_root.resolve() == manifest_root:
-        for file in manifest_root.glob('*/*'):
-            if file.is_file() and file.resolve() == file:
-                models.append(file.parent.name + ':' + file.name)
+    models = model_storage(target)
+    from installation_identity import classify
+    from release_activation import BASE
     size_root = target if target.is_dir() else target.parent
-    return {'target': str(target), 'version': (target/'VERSION').read_text().strip() if recognized(target) else None,
-            'components': components, 'installed_models': models,
-            'free_bytes': shutil.disk_usage(size_root).free,
+    usage = shutil.disk_usage(size_root)
+    kind = classify(target)
+    code = active_code(target) if recognized(target) else None
+    state = release_state(target) if code else {'active': BASE, 'previous': None}
+    return {'target': str(target), 'version': (code/'VERSION').read_text().strip() if code else None,
+            'identity_kind': kind, 'generation': state['active'],
+            'rollback_available': state['previous'] is not None, 'volume_bytes': usage.total,
+            'components': components, 'installed_models': [item['tag'] for item in models],
+            'model_details': models,
+            'free_bytes': usage.free,
             'system': {name: bool(shutil.which(name)) for name in ('python3', 'ollama', 'node', 'git', 'php', 'tesseract')}}
 
 
-def managed_storage(target):
-    base = target/'.portable'
-    candidates = {name: base/name for name in ('env', 'ollama', 'models', 'data', 'cache')}
-    candidates['environment_backups'] = [
-        child for child in base.glob('env-before-*')
-        if child.is_dir() and not child.is_symlink()
-    ]
-    totals = {}
-    seen = set()
-    for name, roots in candidates.items():
-        allocated = 0
-        for root in roots if isinstance(roots, list) else [roots]:
-            if root.is_symlink() or not root.is_dir():
+def model_storage(root):
+    base = root/'.portable/models'
+    manifests = base/'manifests'
+    if not manifests.is_dir() or manifests.resolve() != manifests:
+        return []
+    entries = []
+    references = Counter()
+    for manifest in manifests.glob('*/*/*/*'):
+        if len(entries) >= 1000:
+            break
+        if manifest.resolve() != manifest or not manifest.is_file() or manifest.stat().st_size > 2**20:
+            continue
+        raw = manifest.read_bytes()
+        try:
+            data = json.loads(raw)
+            objects = [data['config'], *data.get('layers', [])]
+            digests = {obj['digest']:obj['size'] for obj in objects
+                       if isinstance(obj.get('digest'), str) and re.fullmatch(r'sha256:[0-9a-f]{64}',obj['digest'])
+                       and type(obj.get('size')) is int and obj['size'] >= 0}
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue
+        host, namespace, name, tag = manifest.relative_to(manifests).parts
+        short = f'{name}:{tag}' if host=='registry.ollama.ai' and namespace=='library' else f'{host}/{namespace}/{name}:{tag}'
+        references.update(digests.keys())
+        entries.append((short, hashlib.sha256(raw).hexdigest(), digests))
+    from portable_runtime import layout, owned_instance, local_api, verify_owned_ollama
+    paths = layout(root, create=False)
+    state = owned_instance(paths)
+    active = {}
+    if state:
+        try:
+            url = verify_owned_ollama(paths, state)
+            active = {item['name']:item for item in (local_api(url, '/api/ps') or {}).get('models',[]) if 'name' in item}
+        except (OSError, ValueError):
+            pass
+    return [{'tag':tag,'digest':digest,'size':sum(blobs.values()),
+             'exclusive_layer_bytes':sum(size for key,size in blobs.items() if references[key]==1),
+             'running': tag in active, 'vram_bytes': active.get(tag,{}).get('size_vram'),
+             'unavailable_layers':sum(not (base/'blobs'/key.replace(':','-',1)).is_file() for key in blobs)}
+            for tag,digest,blobs in sorted(entries)]
+
+
+def unload_model(target, tag, cancel):
+    import http.client
+    import time
+    from portable_runtime import layout, owned_instance, local_api, verify_owned_ollama
+    paths = layout(target, create=False)
+    state = owned_instance(paths)
+    if not state:
+        return
+    url = verify_owned_ollama(paths, state)
+    loaded = lambda: {item['name'] for item in (local_api(url, '/api/ps') or {}).get('models',[]) if 'name' in item}
+    if tag not in loaded():
+        return
+    connection = http.client.HTTPConnection('127.0.0.1', int(url.rsplit(':',1)[1]), timeout=8)
+    try:
+        connection.request('POST','/api/generate',json.dumps({'model':tag,'keep_alive':0,'stream':False}),
+                           {'Content-Type':'application/json'})
+        response = connection.getresponse()
+        if response.status != 200:
+            raise ValueError('Ollama no aceptó la descarga de memoria.')
+        response.read(8192)
+    finally:
+        connection.close()
+    deadline = time.monotonic()+12
+    while tag in loaded():
+        if cancel.wait(.2):
+            raise InterruptedError('Se detuvo la espera. Comprueba si el motor ya liberó el modelo.')
+        if time.monotonic() >= deadline:
+            raise ValueError('El modelo sigue cargado. Espera a que terminen las solicitudes activas y vuelve a intentarlo.')
+
+
+CATEGORY_DIRS = {
+    'env': ('env', 'mamba', 'bin'), 'engine': ('ollama',), 'models': ('models',),
+    'conversations': ('data/conversations',), 'attachments': ('data/attachments',),
+    'cache': ('cache',), 'downloads': ('downloads',), 'logs': ('logs',),
+    'tmp': ('tmp',), 'trash': ('data/trash',), 'backups': ('data/backups',),
+    'generations': ('generations',), 'data': ('data', 'home', 'config', 'run', 'xdg-runtime'),
+}
+CLEANABLE = {'cache': 'cache', 'downloads': 'downloads', 'logs': 'logs', 'tmp': 'tmp',
+             'trash': 'data/trash', 'conversations': 'data/conversations'}
+
+
+def storage_category(path):
+    if path.parts[0] == 'projects':
+        return 'projects'
+    if path.parts[0] != '.portable':
+        return 'application'
+    relative = str(Path(*path.parts[1:]))
+    if relative.startswith('env-before-'):
+        return 'environment_backups'
+    if relative.startswith('models/') and '-partial' in path.name:
+        return 'downloads'
+    return next((group for group, prefixes in CATEGORY_DIRS.items()
+                 if any(relative == name or relative.startswith(name+'/') for name in prefixes)), 'data')
+
+
+def managed_storage(target, cancel=None):
+    root = Path(target)
+    volumes = os.statvfs(root)
+    root_device = root.stat().st_dev
+    from portable_uninstall import assert_no_mounts
+    assert_no_mounts(root)
+    records = {}
+    logical = {}
+    for here, folders, files, directory_fd in os.fwalk(root, follow_symlinks=False):
+        for filename in folders + files:
+            if cancel is not None and cancel.is_set():
+                raise InterruptedError('Análisis de almacenamiento cancelado.')
+            path = (Path(here)/filename).relative_to(root)
+            try:
+                item = os.stat(filename, dir_fd=directory_fd, follow_symlinks=False)
+            except FileNotFoundError:
                 continue
-            root_device = root.stat().st_dev
-            for here, folders, files in os.walk(root, followlinks=False):
-                within = Path(here)
-                folders[:] = [sub for sub in folders if not (within/sub).is_symlink()]
-                for filename in files:
-                    path = within/filename
-                    try:
-                        info = path.lstat()
-                    except OSError:
-                        continue
-                    import stat
-                    key = (info.st_dev, info.st_ino)
-                    if info.st_dev == root_device and stat.S_ISREG(info.st_mode) and key not in seen:
-                        seen.add(key)
-                        allocated += info.st_blocks * 512
-        totals[name] = allocated
-    return totals
+            if item.st_dev != root_device or not stat.S_ISREG(item.st_mode):
+                continue
+            category = storage_category(path)
+            logical[category] = logical.get(category, 0) + item.st_size
+            key = (item.st_dev, item.st_ino)
+            entry = records.setdefault(key, {'blocks':item.st_blocks*512, 'links':item.st_nlink, 'count':0, 'categories':set()})
+            entry['count'] += 1
+            entry['categories'].add(category)
+    counts = {cat: {'logical_bytes': size, 'allocated_bytes': 0, 'shared_bytes': 0, 'exclusive_bytes': 0}
+              for cat, size in logical.items()}
+    for entry in records.values():
+        items = entry['categories']
+        primary = sorted(items)[0]
+        counts[primary]['allocated_bytes'] += entry['blocks']
+        if len(items) == 1 and entry['count'] == entry['links']:
+            counts[primary]['exclusive_bytes'] += entry['blocks']
+        else:
+            counts[primary]['shared_bytes'] += entry['blocks']
+    return {'categories':counts,
+            'logical_bytes':sum(logical.values()),
+            'allocated_bytes':sum(e['blocks'] for e in records.values()),
+            'recoverable_upper_bytes':sum(e['blocks'] for e in records.values() if e['count']==e['links']),
+            'free_bytes':volumes.f_bavail*volumes.f_frsize,
+            'capacity_bytes':volumes.f_blocks*volumes.f_frsize,
+            'measured_at':datetime.now(timezone.utc).isoformat(),
+            'note':'Los bloques se cuentan una vez por inodo. CoW, snapshots y archivos abiertos pueden reducir la recuperación real.'}
 
 
 def clean_storage(target, what):
@@ -152,15 +298,23 @@ def clean_storage(target, what):
         root = validate_root(target)
         base = root/'.portable'
         with FolderLock(layout(root, create=False)):
-            before = shutil.disk_usage(root).free
-            if what == 'cache':
-                remove_owned_tree(base/'cache')
+            validate_root(root)
+            if what in CLEANABLE:
+                selected = [base / CLEANABLE[what]]
             elif what == 'environment_backups':
-                for item in base.glob('env-before-*'):
-                    remove_owned_tree(item)
+                selected = list(base.glob('env-before-*'))
+            elif what == 'old_generations':
+                state = release_state(root)
+                selected = [p for p in (base/'generations').glob('gen-*')
+                            if p.name not in {state['active'], state['previous']}]
             else:
                 raise ValueError('Recurso de almacenamiento desconocido.')
-            return max(0, shutil.disk_usage(root).free-before)
+            before = shutil.disk_usage(root).free
+            for path in selected:
+                if path.exists() and path.resolve(strict=True) != path:
+                    raise ValueError('La limpieza encontró una ruta enlazada.')
+                remove_owned_tree(path)
+            return shutil.disk_usage(root).free-before
     except PortableError as exc:
         raise ValueError(str(exc)) from exc
 

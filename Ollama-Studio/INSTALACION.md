@@ -1,5 +1,21 @@
 # Instalación privada de Ollama Studio
 
+## Crear una copia dedicada
+
+1. Conserva el ZIP y descomprímelo en una carpeta de distribución. Abre `ABRIR_INSTALADOR.sh` y elige la carpeta padre de la instalación.
+2. Selecciona base, motor, OCR o herramientas de desarrollo. El asistente muestra el espacio libre y marca las estimaciones. Antes de declarar éxito ejecuta comprobaciones con archivos temporales propios. El entorno base puede instalarse sin motor; conversación y modelos necesitan el motor.
+3. Abre la copia desde su asistente o con `bash INICIAR.sh`. Usa `--offline --no-model` para omitir red y selector una vez preparado el contenido. Un modelo requiere una descarga explícita previa.
+
+En terminal usa `bash INSTALAR.sh --destino /ruta/padre [--sin-motor] [--ocr] [--developer-tools]`. Si falta Python 3.10 del host, el asistente gráfico puede preparar un intérprete efímero y eliminarlo al salir. Los paquetes, modelos, archivos privados y registros quedan bajo la instalación elegida.
+
+## Mantenimiento, actualización y traslado
+
+- **Reparar.** Detén Studio y ejecuta Reparar componentes. Se comprueba Python y los opcionales del perfil. Restaurar archivos de la aplicación requiere un ZIP verificado y compatible.
+- **Actualizar.** En Mantenimiento revisa un ZIP local. Compara SHA-256 con la publicación por un canal confiable. Antes de activar se prueban el candidato y el runtime existente. Se conserva la generación anterior y los datos siguen en la misma ruta. Esta edición sólo activa paquetes con el mismo contrato de dependencias. Revertir verifica la generación anterior antes de cambiar el selector.
+- **Migrar 3.8.1.** Detén la copia anterior. Elige un destino nuevo e indica la ruta de la 3.8.1 preparada. El asistente copia datos, proyectos internos y modelos, conservando el origen. No vuelve a descargar los modelos transferidos. Prevé espacio para dos copias si el volumen no permite clonación por bloques.
+- **Mover.** Si cambió el prefijo exacto de Conda, prepara el entorno con Internet en la nueva ruta. En una copia registrada, el cambio de ubicación invalida la autorización destructiva; conserva la copia original y migra sus datos o solicita reparación de identidad antes de intentar eliminarla.
+- **Diagnóstico.** El asistente puede exportar su inventario de capacidades sin sesión, conversaciones ni contenido de proyectos. La API directa de Ollama sigue siendo una API loopback con su propio alcance de seguridad.
+
 En el asistente puedes instalar en la carpeta actual o escoger una carpeta padre. Se copia la distribución verificada a `Ollama-Studio` y ahí se preparan el motor, los módulos y los modelos seleccionados. Los perfiles de mantenimiento cambian el entorno mediante un respaldo recuperable. El espacio físico liberado al limpiar caché puede diferir del tamaño lógico por archivos compartidos mediante enlaces duros.
 
 Abre el asistente gráfico con `bash ABRIR_INSTALADOR.sh`. Si aún no hay Python 3.10 o posterior, el lanzador prepara temporalmente el intérprete que abre la página. `bash INSTALAR.sh` es la entrada autónoma que prepara su propio Python.

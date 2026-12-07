@@ -11,9 +11,10 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
+
+from fixture_executable382 import python_fixture
 
 ROOT = Path(__file__).resolve().parents[1]
 CORE = ('uname','dirname','mkdir','mv','rm','rmdir','chmod','mktemp','sha256sum',
@@ -104,7 +105,7 @@ class PortableBootstrapTests(unittest.TestCase):
         self.state_path=self.base/'state.json';self.events_path=self.base/'events.jsonl'
         self.state={};self.save_state();self.events_path.touch()
         self.fixture=self.base/'fixture'
-        self.fixture.write_text('#!'+sys.executable+'\n'+FIXTURE);self.fixture.chmod(0o755)
+        self.fixture.write_text(python_fixture(FIXTURE));self.fixture.chmod(0o755)
         fixture_sha=hashlib.sha256(self.fixture.read_bytes()).hexdigest()
         script=(ROOT/'portable_bootstrap.sh').read_text().replace(
             '701f39c06f8e6a670a0e186c8479b9e5c0502a2f0cda6cef65d83bdd2875e8bd',fixture_sha)

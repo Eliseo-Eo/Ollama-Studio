@@ -5,21 +5,27 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Instalar Ollama Studio</title>
   <link rel="stylesheet" href="/setup.css">
+  <script src="/session.js" defer></script>
   <script src="/setup.js" defer></script>
 </head>
 <body>
   <main>
-    <h1>Instalar Ollama Studio</h1>
-    <p>Elige qué preparar dentro de esta carpeta. Se conservan los componentes que ya tienes instalados.</p>
+    <h1>Ollama Studio <span id="version"></span></h1>
+    <p>Instala o administra una copia privada. La carpeta elegida contendrá todos los componentes y los datos de Studio.</p>
     <form id="setup">
       <fieldset>
         <legend>Ubicación y perfil</legend>
         <label for="destination">Carpeta padre</label>
-        <div class="buttons"><input id="destination" placeholder="Vacío para usar esta misma copia"><button id="browse" type="button">Elegir carpeta</button></div>
+        <div class="buttons"><input id="destination" placeholder="Carpeta personal si se deja vacío"><button id="browse" type="button">Elegir carpeta</button></div>
         <div id="directoryPicker" hidden><p id="directoryPath"></p><div class="buttons"><button id="folderUp" type="button">Subir</button><button id="folderUse" type="button">Usar esta carpeta</button></div><div id="directoryEntries"></div></div>
         <label for="profile">Tipo de instalación</label>
-        <select id="profile"><option value="recommended">Recomendada</option><option value="complete">Completa</option><option value="custom">Personalizada</option></select>
+        <select id="profile"><option value="base">Solo base</option><option value="recommended" selected>Recomendada</option><option value="complete">Completa</option><option value="custom">Personalizada</option></select>
         <p id="inventoryText" role="status"></p><p id="diskPlan"></p>
+        <details><summary>Migrar una instalación 3.8.1</summary>
+          <label for="legacy">Ruta de la copia anterior, detenida</label>
+          <input id="legacy" autocomplete="off" placeholder="/ruta/anterior/Ollama-Studio" aria-describedby="legacyHelp">
+          <p id="legacyHelp">Elige un destino nuevo. Se transfieren modelos, datos y proyectos internos, y se conserva la copia anterior para poder volver a usarla.</p>
+        </details>
         <details><summary>Herramientas detectadas en el sistema</summary><p id="systemTools"></p></details>
       </fieldset>
       <fieldset id="components">
@@ -38,17 +44,35 @@
         </label>
       </fieldset>
       <details id="modelsPanel"><summary>Elegir modelos para este equipo</summary><p id="setupGpu"></p><div id="setupModels"></div></details>
-      <details><summary>Administrar o desinstalar esta copia</summary>
-        <p id="storageSummary"></p>
-        <label for="changeProfile">Conservar módulos en el entorno</label>
+      <details id="maintenance"><summary>Mantenimiento y almacenamiento</summary>
+        <div class="buttons setup-actions"><button type="button" id="verify">Verificar instalación</button><button type="button" id="repair">Reparar componentes</button><button type="button" id="scan">Medir almacenamiento</button><button type="button" id="diagnostic">Exportar diagnóstico</button></div>
+        <p id="storageSummary" role="status"></p><dl id="storageDetails"></dl>
+        <label for="changeProfile">Cambiar módulos</label>
         <select id="changeProfile"><option value="base">Solo base</option><option value="ocr">Base y OCR</option><option value="developer">Base y desarrollo</option><option value="extended">Todos</option></select>
-        <button id="applyProfile" type="button">Aplicar cambios a módulos</button>
-        <div class="buttons setup-actions"><button id="cleanCache" type="button">Limpiar cachés</button><button id="cleanBackups" type="button">Retirar respaldos de entornos</button></div>
-        <div id="removeModels"></div>
-        <label><input type="checkbox" id="keepProjects" checked> Conservar código y proyectos</label>
-        <button id="uninstallPlan" type="button">Ver qué se eliminará</button>
-        <pre id="uninstallDetails" hidden></pre>
-        <button id="uninstallCommit" type="button" hidden>Confirmar desinstalación</button>
+        <button id="applyProfile" type="button">Aplicar perfil</button>
+        <details><summary>Actualizar o volver a una generación anterior</summary>
+          <label for="packagePath">Ruta absoluta de un ZIP local de Ollama Studio</label>
+          <input id="packagePath" autocomplete="off" placeholder="/ruta/Ollama-Studio-Portable.zip">
+          <div class="buttons setup-actions"><button type="button" id="previewUpdate">Revisar paquete</button><button type="button" id="applyUpdate" hidden>Activar generación</button><button type="button" id="rollback">Revertir actualización</button></div>
+          <p id="updateDetails" role="status"></p>
+        </details>
+        <details><summary>Limpieza y modelos instalados</summary>
+          <label for="cleanupCategory">Categoría para retirar</label>
+          <select id="cleanupCategory"><option value="cache">Cachés</option><option value="environment_backups">Respaldos de entornos</option><option value="downloads">Descargas del instalador</option><option value="tmp">Temporales</option><option value="old_generations">Generaciones obsoletas</option></select>
+          <button id="cleanupApply" type="button">Revisar y limpiar</button>
+          <div id="removeModels"></div>
+        </details>
+        <section class="danger" aria-labelledby="removeTitle">
+          <h2 id="removeTitle">Desinstalar</h2>
+          <label><input type="checkbox" id="keepProjects"> Conservar código y proyectos internos</label>
+          <button id="uninstallPlan" type="button">Revisar eliminación completa</button>
+          <pre id="uninstallDetails" hidden></pre>
+          <div id="confirmScope" hidden>
+            <label for="confirmRoot">Escribe la ruta absoluta indicada arriba</label>
+            <input id="confirmRoot" autocomplete="off" spellcheck="false">
+            <div class="buttons setup-actions"><button id="uninstallCommit" class="destructive" type="button" disabled>Eliminar esta instalación</button><button id="uninstallCancel" type="button">Volver</button></div>
+          </div>
+        </section>
       </details>
       <div class="buttons setup-actions">
         <button id="install" type="submit">Instalar</button>
@@ -58,6 +82,7 @@
     <section aria-labelledby="status-heading">
       <h2 id="status-heading">Progreso</h2>
       <p id="status" role="status">Listo para instalar.</p>
+      <button id="cancelOperation" type="button" hidden>Cancelar operación</button>
       <progress id="progress" max="100" hidden aria-label="Progreso de instalación"></progress>
       <p id="detail" hidden></p><p id="liveTime" hidden></p><p id="installedLocation" hidden></p>
       <details>

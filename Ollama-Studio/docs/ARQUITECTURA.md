@@ -1,5 +1,11 @@
 # Arquitectura de Ollama Studio
 
+## Contratos de 3.8.2
+
+La distribución canónica verifica el manifiesto antes de publicar una raíz con identidad. Los planes de retirada comprueban la identidad y la propiedad en la ejecución. El selector de generación reside en el árbol privado y cambia atómicamente después de la verificación de salud. El entorno y los datos conservan su prefijo. La migración de 3.8.1 es explícita hacia una instalación nueva.
+
+El usuario abre el navegador desde un lanzador local. El canal de entrega del código usa credenciales del par local. El navegador guarda la sesión por origen y pestaña. Las lecturas privadas y escrituras requieren la credencial y las vistas previas tienen permisos de corta vida. La API mínima pública sólo informa salud y versión. El motor privado y los procesos del mismo UID definen límites del aislamiento de seguridad.
+
 ## Inicio y propiedad de datos
 
 `INICIAR.sh` prepara el entorno mediante `portable_bootstrap.sh` y lanza `portable_runtime.py`. El supervisor crea la instancia privada de Ollama y el servidor de interfaz, identifica sus procesos y conserva registros bajo `.portable/run`. `DETENER.sh` y `DESINSTALAR.sh` actúan sobre esa copia. `portable_fallback.sh` permite cierre/desinstalación sin un Python privado funcional.

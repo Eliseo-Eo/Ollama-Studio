@@ -1,5 +1,13 @@
 # Ollama Studio 3.8
 
+## Empezar con 3.8.2
+
+En Linux con glibc, extrae el ZIP y abre `ABRIR_INSTALADOR.sh` con tu usuario. El asistente elige una carpeta padre y prepara una subcarpeta exclusiva llamada `Ollama-Studio`. Si el escritorio no abre un script con doble clic, ejecuta `bash ABRIR_INSTALADOR.sh`. El arranque ordinario de una copia preparada es `bash INICIAR.sh`. En terminal se puede crear una copia dedicada con `bash INSTALAR.sh --destino /ruta/padre`.
+
+El asistente verifica el entorno, el backend y la interfaz antes de anunciar éxito. El motor privado y los modelos son independientes del Ollama del sistema. Tras preparar los componentes, usa `bash INICIAR.sh --offline --no-model` para funcionamiento sin red. El lanzador abre una sesión local. Si caduca o si abriste directamente la dirección del puerto, vuelve a usar el lanzador del mismo usuario.
+
+La opción Mantenimiento en la instalación dedicada permite verificar, reparar, medir, limpiar, actualizar desde ZIP compatible y revisar una desinstalación. Conserva el ZIP por separado. Una copia de código sin registro de instalación puede ejecutarse para desarrollo, pero el desinstalador la protege. [Instalación](INSTALACION.md) · [Desinstalación](DESINSTALACION.md) · [Verificación](VERIFICACION.md).
+
 **Tu espacio de trabajo para conversar, analizar documentos, investigar y trabajar con archivos.**
 
 Esta edición utiliza una carpeta principal llamada **Ollama-Studio**. Su Python, dependencias, Ollama privado, modelos, conversaciones, preferencias y cachés se guardan dentro. El proyecto inicial también se crea ahí. No necesita Python, Ollama ni Conda previamente instalados y no instala un servicio del sistema.

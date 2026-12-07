@@ -9,21 +9,11 @@ STUDIO_DIR="$(CDPATH= cd -- "$STUDIO_SOURCE_DIR" && pwd -P)"
 fail() { printf '%s\n' "$1" >&2; exit 2; }
 [[ ${EUID} -ne 0 ]] || fail 'Ejecuta este programa con tu usuario normal, sin sudo.'
 [[ ${1:-} == --stop || ${1:-} == --uninstall ]] || fail 'Usa DETENER.sh o DESINSTALAR.sh.'
-ACTION=$1; shift
-KEEP=false; ALL=false; PREVIEW=false; YES=false; CONFIRMED_ROOT=''
-while (($#)); do
-  case "$1" in
-    --preview) PREVIEW=true ;;
-    --keep-projects) KEEP=true ;;
-    --all) ALL=true ;;
-    --yes) YES=true ;;
-    --confirm-root) [[ $# -ge 2 ]] || fail 'Falta --confirm-root.'; CONFIRMED_ROOT=$2; shift ;;
-    --help|-h) printf '%s\n' 'bash DESINSTALAR.sh [--preview] [--all | --keep-projects]' 'Sin opciones: muestra el alcance y pide confirmación.' '--all: borra toda esta carpeta, incluidos proyectos internos.' '--keep-projects: borra únicamente .portable y conserva código/projects.' 'No instala dependencias, no necesita Python y no modifica el sistema.'; exit 0 ;;
-    *) fail "Opción desconocida: $1" ;;
-  esac
+if [[ $1 == --uninstall ]]; then
   shift
-done
-[[ $KEEP != true || $ALL != true ]] || fail 'Elige --all o --keep-projects.'
+  exec /bin/bash "$STUDIO_DIR/DESINSTALAR.sh" "$@"
+fi
+[[ $# -eq 1 ]] || fail 'Usa DETENER.sh sin opciones.'
 for marker in PORTABLE INICIAR.sh portable_runtime.py; do
   [[ -f "$STUDIO_DIR/$marker" && ! -L "$STUDIO_DIR/$marker" ]] || fail 'No se reconoce una copia completa de Ollama Studio.'
 done
@@ -121,76 +111,4 @@ stop_owned() {
   done
   ((${#PROCESS_IDS[@]} == 0)) || fail 'Quedan procesos propios. No se eliminó la instalación.'
 }
-if [[ $ACTION == --stop ]]; then
-  stop_owned
-  exit 0
-fi
-
-check_mounts() {
-  local id parent dev fsroot point tail decoded
-  [[ -r /proc/self/mountinfo ]] || fail 'No se pudieron comprobar los puntos de montaje.'
-  while read -r id parent dev fsroot point tail; do
-    printf -v decoded '%b' "$point"
-    [[ $decoded != "$STUDIO_DIR" && $decoded != "$STUDIO_DIR/"* ]] || fail "Desmonta antes este punto de montaje: $decoded"
-  done < /proc/self/mountinfo
-}
-check_mounts
-print_plan() {
-  printf '\nOllama Studio · desinstalador sin descargas\nCarpeta: %s\n' "$STUDIO_DIR"
-  if [[ $KEEP == true ]]; then
-    printf 'Se eliminará: %s/.portable\nSe conservarán el código y projects/.\n' "$STUDIO_DIR"
-  else
-    printf '%s\n' 'Modo completo: se eliminará esta carpeta, con modelos, dependencias, historial y proyectos internos.'
-  fi
-  printf '%s\n' 'Se conservan proyectos externos, Ollama del sistema, sus modelos y los controladores GPU.'
-}
-print_plan
-[[ $PREVIEW != true ]] || exit 0
-if [[ $YES == true ]]; then
-  [[ $CONFIRMED_ROOT == "$STUDIO_DIR" && ( $KEEP == true || $ALL == true ) ]] || fail '--yes exige --all o --keep-projects y --confirm-root con la ruta absoluta exacta.'
-else
-  [[ -t 0 ]] || fail 'No se eliminó nada. Ejecuta en una terminal o usa --preview.'
-  if [[ $KEEP != true && $ALL != true ]]; then
-    read -r -p '1: conservar proyectos/código; 2: borrar toda la carpeta; 0: cancelar: ' answer
-    case "$answer" in 1) KEEP=true ;; 2) ALL=true ;; *) printf '%s\n' 'Cancelado.'; exit 0 ;; esac
-    print_plan
-  fi
-  read -r -p "Confirma escribiendo ${STUDIO_DIR##*/}: " answer
-  [[ $answer == "${STUDIO_DIR##*/}" ]] || { printf '%s\n' 'Cancelado.'; exit 0; }
-fi
-if [[ -d "$STUDIO_DIR/.portable/setup.lock" ]]; then
-  [[ ! -L "$STUDIO_DIR/.portable/setup.lock" && ! -L "$STUDIO_DIR/.portable/setup.lock/pid" ]] || fail 'Bloqueo de instalación no válido.'
-  setup_pid=''; read -r setup_pid < "$STUDIO_DIR/.portable/setup.lock/pid" || true
-  [[ ! $setup_pid =~ ^[0-9]+$ ]] || ! kill -0 "$setup_pid" 2>/dev/null || fail 'Una instalación está activa. Espera antes de desinstalar.'
-fi
-command -v flock >/dev/null 2>&1 || fail 'Falta flock, una utilidad básica de Linux. No se puede asegurar la exclusión de otros inicios; no se eliminó nada.'
-exec {APP_LOCK_FD}<"$STUDIO_DIR/PORTABLE"
-[[ ! -L "$STUDIO_DIR/.studio-uninstalling" ]] || fail 'El marcador de desinstalación es un enlace inesperado.'
-if [[ -e "$STUDIO_DIR/.studio-uninstalling" ]]; then
-  guard_pid=''; guard_start=''; read -r guard_pid guard_start < "$STUDIO_DIR/.studio-uninstalling" || true
-  [[ $guard_pid =~ ^[0-9]+$ && $guard_start =~ ^[0-9]+$ ]] || fail 'El marcador pendiente no se pudo identificar; se conserva.'
-  current_start=$(process_start "$guard_pid") || current_start=''
-  [[ $current_start != "$guard_start" ]] || fail 'Otra desinstalación está activa.'
-  rm -f -- "$STUDIO_DIR/.studio-uninstalling"
-fi
-own_start=$(process_start "$$") || fail 'No se pudo identificar el desinstalador.'
-(set -o noclobber; printf '%s %s\n' "$$" "$own_start" > "$STUDIO_DIR/.studio-uninstalling") || fail 'Otra desinstalación se inició al mismo tiempo.'
-trap 'rm -f -- "$STUDIO_DIR/.studio-uninstalling"' EXIT
 stop_owned
-flock -n "$APP_LOCK_FD" || fail 'Esta carpeta sigue en ejecución, instalación o desinstalación; no se eliminó.'
-[[ "$STUDIO_DIR/PORTABLE" -ef "/proc/$$/fd/$APP_LOCK_FD" ]] || fail 'La carpeta cambió antes de eliminar; se conserva.'
-if [[ -e "$STUDIO_DIR/.portable/run/studio.lock" ]]; then
-  [[ ! -L "$STUDIO_DIR/.portable/run" && ! -L "$STUDIO_DIR/.portable/run/studio.lock" ]] || fail 'El bloqueo de ejecución es un enlace inesperado.'
-  exec {RUNTIME_LOCK_FD}<>"$STUDIO_DIR/.portable/run/studio.lock"
-  flock -n "$RUNTIME_LOCK_FD" || fail 'Un proceso mantiene ocupado el entorno privado; se conserva.'
-fi
-scan_processes
-((${#PROCESS_IDS[@]} == 0)) || fail 'Se detectó un proceso nuevo; no se eliminó la instalación.'
-check_mounts
-target=$STUDIO_DIR
-[[ $KEEP != true ]] || target="$STUDIO_DIR/.portable"
-[[ ! -L $target ]] || fail 'El destino cambió a un enlace. Se conserva.'
-cd -- / 
-rm -rf --one-file-system --preserve-root=all -- "$target"
-printf '\nDesinstalación completada: %s\n' "$target"
-if [[ $KEEP == true ]]; then printf '%s\n' 'Código y projects/ conservados.'; fi

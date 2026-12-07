@@ -24,6 +24,7 @@ from unittest.mock import patch
 import urllib.request
 
 import portable_runtime as runtime
+from fixture_executable382 import python_fixture
 
 
 FAKE_OLLAMA = r'''
@@ -52,7 +53,7 @@ class PortableRuntimeTests(unittest.TestCase):
     def make_binary(self, code=FAKE_OLLAMA):
         binary = self.paths['binary']
         binary.parent.mkdir(parents=True, exist_ok=True)
-        binary.write_text('#!' + sys.executable + '\n' + code)
+        binary.write_text(python_fixture(code))
         binary.chmod(0o700)
         return binary
 

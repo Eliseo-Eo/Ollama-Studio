@@ -30,8 +30,13 @@ import urllib.request
 from urllib.parse import urlsplit
 
 from runtime_setup import extract_archive, local_api
+from engine_profile import engine_overrides
+from local_session import local_launch_url
+from release_activation import active_code, installation_root
+from private_logs import open_log
 
-APP_ROOT = Path(__file__).resolve().parent
+CODE_ROOT = Path(__file__).resolve().parent
+APP_ROOT = installation_root(CODE_ROOT)
 OLLAMA_VERSION = 'v0.40.19'
 OLLAMA_RELEASES = {
     'x86_64': {'arch': 'amd64', 'bytes': 1649689331,
@@ -40,8 +45,8 @@ OLLAMA_RELEASES = {
                 'sha256': '29e1dd8826628d73c49655b497c70cb3f3c40f7d0d43ca8f8a150a4e6e4dbc72'},
 }
 MAX_METADATA = 2 * 1024 * 1024
-MANAGED_DIRS = ('models', 'data', 'home', 'cache', 'config', 'tmp', 'logs', 'run', 'downloads')
-VERSION = (APP_ROOT / 'VERSION').read_text(encoding='utf-8').strip()
+MANAGED_DIRS = ('models', 'data', 'home', 'cache', 'config', 'tmp', 'logs', 'run', 'downloads', 'xdg-runtime')
+VERSION = (CODE_ROOT / 'VERSION').read_text(encoding='utf-8').strip()
 
 
 class PortableError(ValueError):
@@ -83,7 +88,7 @@ def read_json(path):
 def layout(root=APP_ROOT, *, create=True):
     root = Path(root).resolve()
     base = root / '.portable'
-    paths = {'app': root, 'base': base, 'python': base / 'env/bin/python',
+    paths = {'app': root, 'code': active_code(root), 'base': base, 'python': base / 'env/bin/python',
              'ollama': base / 'ollama', 'binary': base / 'ollama/bin/ollama',
              'projects': root / 'projects', 'project': root / 'projects/Inicio'}
     paths.update({name: base / name for name in MANAGED_DIRS})
@@ -210,6 +215,8 @@ def download_archive(info, target):
                 progress = int(received * 100 / expected)
                 if progress >= last_progress + 5:
                     print(f'  Ollama: {progress}% · {received / 1e9:.2f} GB', flush=True)
+                    if os.environ.get('STUDIO_SETUP_PROGRESS') == '1':
+                        print(f'STUDIO_DOWNLOAD {received} {expected}', flush=True)
                     last_progress = progress
             output.flush()
             os.fsync(output.fileno())
@@ -314,6 +321,7 @@ def child_environment(paths, port, *, ollama=False):
         'STUDIO_PORTABLE_OLLAMA': f'http://127.0.0.1:{port}',
         'XDG_CACHE_HOME': str(paths['cache']), 'XDG_CONFIG_HOME': str(paths['config']),
         'XDG_DATA_HOME': str(paths['data'] / 'xdg'), 'XDG_STATE_HOME': str(paths['data'] / 'xdg-state'),
+        'XDG_RUNTIME_DIR': str(paths['xdg-runtime']),
         'TMPDIR': str(paths['tmp']), 'TMP': str(paths['tmp']), 'TEMP': str(paths['tmp']),
         'PYTHONNOUSERSITE': '1', 'PYTHONDONTWRITEBYTECODE': '1',
         'PIP_CACHE_DIR': str(paths['cache'] / 'pip'), 'PIP_CONFIG_FILE': os.devnull,
@@ -334,6 +342,12 @@ def child_environment(paths, port, *, ollama=False):
         'npm_config_cache': str(paths['cache'] / 'npm'),
         'npm_config_userconfig': str(paths['config'] / 'npmrc'),
     })
+    if ollama:
+        env.update(engine_overrides(paths['config'] / 'engine-profile.json'))
+        for key in ('HTTPS_PROXY', 'https_proxy'):
+            proxy = urlsplit(env.get(key, ''))
+            if proxy.username or proxy.password:
+                env.pop(key, None)
     tessdata = paths['base'] / 'env/share/tessdata'
     if tessdata.is_dir():
         env['TESSDATA_PREFIX'] = str(tessdata)
@@ -498,8 +512,11 @@ def _python_script_position(paths, identity, arguments, expected):
 def _owned_command(paths, identity, role):
     arguments = _command_arguments(identity)
     if role in {'supervisor', 'studio'}:
-        script = paths['app'] / ('portable_runtime.py' if role == 'supervisor' else 'ollama_studio.py')
-        return _python_script_position(paths, identity, arguments, script) is not None
+        name = 'portable_runtime.py' if role == 'supervisor' else 'ollama_studio.py'
+        # The stable root remains an accepted location for older releases.
+        roots = {paths['app'], paths.get('code', paths['app'])}
+        return any(_python_script_position(paths, identity, arguments, root / name) is not None
+                   for root in roots)
     if role == 'ollama':
         expected = paths['binary']
         if (len(arguments) >= 2 and arguments[0] == os.fsencode(expected)
@@ -663,9 +680,10 @@ class Supervisor:
 
     def __enter__(self):
         # Handlers raise into normal cleanup, including a download in progress.
-        for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-            self.previous_signals[signum] = signal.getsignal(signum)
-            signal.signal(signum, lambda _s, _f: (_ for _ in ()).throw(KeyboardInterrupt()))
+        if threading.current_thread() is threading.main_thread():
+            for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+                self.previous_signals[signum] = signal.getsignal(signum)
+                signal.signal(signum, lambda _s, _f: (_ for _ in ()).throw(KeyboardInterrupt()))
         self.publish()
         return self
 
@@ -704,16 +722,19 @@ class Supervisor:
                 raise PortableError('Studio terminó antes de abrir su puerto. Revisa el mensaje de su terminal.')
             for candidate in range(requested_port, min(65536, requested_port + 20)):
                 if process_listens(child.pid, candidate):
-                    self.refresh_child_identity(child)
-                    return candidate
+                    origin = f'http://127.0.0.1:{candidate}'
+                    if local_api(origin, '/api/health') == {'ok': True,
+                                                           'version': VERSION.lstrip('v')}:
+                        self.refresh_child_identity(child)
+                        return candidate
             time.sleep(.1)
-        raise PortableError('La interfaz de Studio no abrió su puerto en 30 segundos.')
+        raise PortableError('La interfaz de Studio no confirmó su salud en 30 segundos.')
 
     def start_ollama(self, requested_port=11435):
         port = choose_port(requested_port)
         env = child_environment(self.paths, port, ollama=True)
         log_path = self.paths['logs'] / 'ollama.log'
-        with log_path.open('ab') as output:
+        with open_log(log_path) as output:
             child = self.launch([str(self.paths['binary']), 'serve'], env, role='ollama', log=output)
         deadline = time.monotonic() + 60
         url = f'http://127.0.0.1:{port}'
@@ -944,9 +965,26 @@ def main(argv=None):
                 choose_models(paths, url, explicit=args.model, force_menu=args.models,
                               no_model=args.no_model, offline=args.offline)
                 return 0
-            raise AlreadyRunning('Esta copia ya está abierta en ' + str(existing.get('ui_url') or 'su terminal') + '. Usa bash DETENER.sh para cerrarla.')
+            address = existing.get('ui_url')
+            if not args.no_open and isinstance(address, str):
+                parsed = urlsplit(address)
+                port = parsed.port
+                if (parsed.scheme == 'http' and parsed.hostname == '127.0.0.1' and port
+                        and any(process_listens(entry['identity']['pid'], port)
+                                for entry in owned_child_records(paths, existing) if entry['role'] == 'studio')):
+                    import webbrowser
+                    try:
+                        opened = webbrowser.open(local_launch_url(port))
+                    except (OSError, ValueError):
+                        opened = False
+                    if opened:
+                        print('Se abrió una sesión nueva para esta copia de Studio.', flush=True)
+                        return 0
+            raise AlreadyRunning('Esta copia ya está abierta en ' + str(address or 'su terminal') + '. Usa bash DETENER.sh para cerrarla.')
         with InstanceLock(paths):
             paths = layout()
+            if paths['code'] != CODE_ROOT:
+                raise PortableError('La generación cambió durante el inicio. Abre Studio nuevamente.')
             write_install_manifest(paths)
             stale = read_json(paths['run'] / 'instance.json')
             if owned_process_records(paths, stale):
@@ -969,7 +1007,7 @@ def main(argv=None):
                 workdir = Path(requested_workdir).expanduser().resolve() if requested_workdir else None
                 if workdir is not None and not workdir.is_dir():
                     raise PortableError('La carpeta de proyecto no existe: ' + str(workdir))
-                child_args = [str(paths['python']), '-B', str(paths['app'] / 'ollama_studio.py'),
+                child_args = [str(paths['python']), '-B', str(paths.get('code', paths['app']) / 'ollama_studio.py'),
                               '--port', str(ui_port), '--ollama', url, '--data-dir', str(paths['data'])]
                 if workdir is not None:
                     child_args.extend(['--workdir', str(workdir)])
@@ -998,4 +1036,13 @@ def main(argv=None):
 
 
 if __name__ == '__main__':
+    try:
+        code = active_code(APP_ROOT)
+        if CODE_ROOT == APP_ROOT and code != CODE_ROOT:
+            script = code / 'portable_runtime.py'
+            os.execv(sys.executable, [sys.executable, '-s', '-B', str(script), *sys.argv[1:]])
+        if CODE_ROOT != APP_ROOT and code != CODE_ROOT:
+            raise PortableError('Esta generación ya no está activa. Inicia Studio desde la raíz instalada.')
+    except (OSError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
     raise SystemExit(main())

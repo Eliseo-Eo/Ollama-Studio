@@ -84,7 +84,7 @@ fi
 
 safe_paths() {
   local relative part path
-  for relative in '' bin env downloads home home/.conda cache cache/pip cache/conda config data tmp logs run mamba mamba/envs setup.lock; do
+  for relative in '' bin env downloads home home/.conda cache cache/pip cache/conda config data tmp logs run xdg-runtime mamba mamba/envs setup.lock; do
     path=$PORTABLE_ROOT
     [[ ! -L $path ]] || { printf 'La ruta portable es un enlace: %s\n' "$path" >&2; return 1; }
     IFS=/ read -r -a parts <<< "$relative"
@@ -192,7 +192,8 @@ private_run() {
     CONDA_PKGS_DIRS="$PORTABLE_ROOT/cache/conda" \
     CONDA_ENVS_DIRS="$PORTABLE_ROOT/mamba/envs" \
     XDG_CACHE_HOME="$PORTABLE_ROOT/cache" XDG_CONFIG_HOME="$PORTABLE_ROOT/config" \
-    XDG_DATA_HOME="$PORTABLE_ROOT/data" XDG_STATE_HOME="$PORTABLE_ROOT/data/state" \
+    XDG_DATA_HOME="$PORTABLE_ROOT/data/xdg" XDG_STATE_HOME="$PORTABLE_ROOT/data/xdg-state" \
+    XDG_RUNTIME_DIR="$PORTABLE_ROOT/xdg-runtime" \
     TMPDIR="$PORTABLE_ROOT/tmp" TMP="$PORTABLE_ROOT/tmp" TEMP="$PORTABLE_ROOT/tmp" \
     PIP_CONFIG_FILE=/dev/null PIP_CACHE_DIR="$PORTABLE_ROOT/cache/pip" \
     PIP_DISABLE_PIP_VERSION_CHECK=1 PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 \
@@ -339,9 +340,10 @@ cleanup() {
 trap cleanup EXIT
 trap 'FAILURE="Preparación interrumpida; no se declaró completa."; exit 130' INT
 trap 'FAILURE="Preparación interrumpida; no se declaró completa."; exit 143' TERM
-for relative in bin downloads home cache/pip cache/conda config data tmp logs run mamba/envs; do
+for relative in bin downloads home cache/pip cache/conda config data tmp logs run xdg-runtime mamba/envs; do
   mkdir -p -- "$PORTABLE_ROOT/$relative"
 done
+chmod 700 -- "$PORTABLE_ROOT/xdg-runtime"
 LOG=$(mktemp "$PORTABLE_ROOT/logs/setup-$(date -u +'%Y%m%dT%H%M%SZ')-XXXXXX.log")
 log() { printf '%s\n' "$1" | tee -a "$LOG"; }
 run_logged() { "$@" 2>&1 | tee -a "$LOG"; }

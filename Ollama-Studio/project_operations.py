@@ -145,7 +145,7 @@ def manage_file(workspace, action, path, expected_sha256, destination=None):
     return receipt
 
 
-def create_preview(app, project, path):
+def create_preview(app, project, path, session):
     workspace = app.workspace(project, readonly=True)
     parts = workspace.parts(path)
     if not parts or Path(parts[-1]).suffix.lower() not in {'.html', '.htm'}:
@@ -159,6 +159,6 @@ def create_preview(app, project, path):
             del store[expired]
         if len(store) >= 24:
             del store[next(iter(store))]
-        store[key] = (workspace, parts[:-1], now + 600)
+        store[key] = (workspace, parts[:-1], now + 600, session)
     from urllib.parse import quote
     return {'url': '/preview/' + key + '/' + '/'.join(quote(part) for part in parts)}

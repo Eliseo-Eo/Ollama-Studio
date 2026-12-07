@@ -1,5 +1,9 @@
 # Verificación de Ollama Studio
 
+## Alcance de la candidata 3.8.2
+
+`bash VALIDAR.sh` es la comprobación de regresión de la copia privada. Para validar por completo una descarga se necesita además preparar el ZIP nuevo, abrir el asistente en un navegador, verificar instalación y cancelación, y desinstalar una copia de ensayo conservando señuelos externos. La evidencia de 3.8.1 que sigue es histórica. Los resultados de esta candidata se entregan en los informes de implementación junto con los casos pendientes.
+
 ## Pruebas de la edición 3.8.0
 
 - El instalador copió una distribución verificada a una carpeta temporal elegida y preparó el perfil base con los módulos adicionales y el motor desmarcados. La desinstalación conservó el proyecto al elegir esa opción. La eliminación completa retiró la copia de ensayo.

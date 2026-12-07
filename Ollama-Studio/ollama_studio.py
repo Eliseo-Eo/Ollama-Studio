@@ -17,7 +17,6 @@ import mimetypes
 import os
 from pathlib import Path
 import re
-import secrets
 import shutil
 import socket
 import subprocess
@@ -38,13 +37,18 @@ from model_advisor import advise_models, equipment_profile
 from studio_features import StudioFeatures
 from desktop_features import DesktopFeatures
 from hardware_monitor import HardwareMonitor
+from studio_history import ConversationIndex
+from generation_metrics import GenerationMetrics
 from research_routing import infer_news_research, is_greeting
 from web_tools import WebTools
+from release_activation import installation_root
 from portable_features import ModelDownloads, portable_info
 from portable_migration import migrate_portable_state
 from studio_preferences import validate_preferences
+from local_session import HEADER, LOGIN_MESSAGE, LOGIN_PATH, REVOKE_PATH, SessionStore, local_origin, read_login_code
 
 ROOT = Path(__file__).resolve().parent
+INSTALL_ROOT = installation_root(ROOT)
 VERSION = (ROOT / 'VERSION').read_text(encoding='utf-8').strip()
 WEB = ROOT / 'web'
 DEFAULTS = {'model': '', 'mode': 'agent', 'temperature': 0.2, 'num_ctx': 4096, 'num_predict': 2048, 'think': 'off', 'protocol': 'auto', 'max_steps': 24, 'allow_tests': False}
@@ -77,7 +81,7 @@ def load_json(path, default=None):
 def user_home():
     """Read-only chooser hint; runtime HOME remains inside the portable folder."""
     hint = os.environ.get('STUDIO_USER_HOME', '')
-    if os.environ.get('STUDIO_PORTABLE_ROOT') == str(ROOT) and hint:
+    if os.environ.get('STUDIO_PORTABLE_ROOT') == str(INSTALL_ROOT) and hint:
         candidate = Path(hint)
         if candidate.is_absolute() and candidate.is_dir():
             return candidate.resolve()
@@ -112,6 +116,8 @@ class Job:
         self.started = time.time()
         self.started_monotonic = time.monotonic()
         self.first_output_ms = None
+        self.first_text_ms = None
+        self.first_thinking_ms = None
         self.journal_dir = Path(journal_dir) if journal_dir else None
         self.mode = 'agent'
         self.model = ''
@@ -127,13 +133,25 @@ class Job:
 
     def emit(self, event):
         with self.lock:
-            if event.get('type') in {'delta', 'thinking'} and event.get('text') and self.first_output_ms is None:
-                self.first_output_ms = round((time.monotonic() - self.started_monotonic) * 1000, 1)
-            if event.get('type') == 'metrics':
-                event = {**event, 'elapsed_seconds': round(time.monotonic() - self.started_monotonic, 2), 'first_output_ms': self.first_output_ms}
+            event_type = event.get('type')
+            if event_type in {'delta', 'thinking'} and event.get('text'):
+                elapsed = round((time.monotonic() - self.started_monotonic) * 1000, 1)
+                if self.first_output_ms is None:
+                    self.first_output_ms = elapsed
+                if event_type == 'delta' and self.first_text_ms is None:
+                    self.first_text_ms = elapsed
+                if event_type == 'thinking' and self.first_thinking_ms is None:
+                    self.first_thinking_ms = elapsed
+            if event_type == 'metrics':
+                event = {**event, **self.timing()}
             self.events.append({**event, 'seq': len(self.events) + 1})
             if event.get('type') in {'action', 'done', 'warning', 'status'}:
                 self.persist()
+
+    def timing(self):
+        return {'elapsed_seconds': round(time.monotonic() - self.started_monotonic, 2),
+                'first_output_ms': self.first_output_ms, 'first_text_ms': self.first_text_ms,
+                'first_thinking_ms': self.first_thinking_ms}
 
     def snapshot(self, after=0):
         with self.lock:
@@ -147,7 +165,6 @@ class App(DesktopFeatures, StudioFeatures):
         self.state_dir = Path(state_dir).expanduser().resolve()
         self.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.client = client
-        self.token = secrets.token_urlsafe(32)
         self.lock = threading.RLock()
         self.jobs = {}
         self.request_jobs = {}
@@ -163,8 +180,9 @@ class App(DesktopFeatures, StudioFeatures):
         self.runtime_lock = threading.Lock()
         self.web_diagnosis_lock = threading.Lock()
         self.hardware = HardwareMonitor()
-        self.portable = portable_info(ROOT, client.base_url)
-        self.downloads = ModelDownloads(self, ROOT)
+        self.conversation_index = ConversationIndex(self.state_dir / 'conversations')
+        self.portable = portable_info(INSTALL_ROOT, client.base_url)
+        self.downloads = ModelDownloads(self, INSTALL_ROOT)
         self.test_capability = None
         self.config_path = self.state_dir / 'config.json'
         try:
@@ -173,7 +191,7 @@ class App(DesktopFeatures, StudioFeatures):
             raise ValueError(f'No se puede leer {self.config_path}. Conserva el archivo y ejecuta DIAGNOSTICO.sh.') from exc
         self.migration_summary = None
         if self.portable['enabled']:
-            self.config, self.migration_summary = migrate_portable_state(ROOT, self.state_dir, self.config)
+            self.config, self.migration_summary = migrate_portable_state(INSTALL_ROOT, self.state_dir, self.config)
         self.config.setdefault('projects', [])
         self.config.setdefault('defaults', DEFAULTS.copy())
         self.desktop = folder_hint('DESKTOP', ['Desktop', 'Escritorio'])
@@ -181,7 +199,7 @@ class App(DesktopFeatures, StudioFeatures):
         if initial_project:
             self.select_project(str(initial_project))
         elif not self.config.get('projects'):
-            initial = ROOT / 'projects' / 'Inicio' if self.portable['enabled'] else Path.home() / 'OllamaStudio' / 'Proyectos' / 'Inicio'
+            initial = INSTALL_ROOT / 'projects' / 'Inicio' if self.portable['enabled'] else Path.home() / 'OllamaStudio' / 'Proyectos' / 'Inicio'
             initial.mkdir(parents=True, exist_ok=True)
             self.select_project(str(initial))
         self.recover_jobs()
@@ -268,11 +286,11 @@ class App(DesktopFeatures, StudioFeatures):
 
     def select_project(self, path):
         root = validate_root(path)
-        project_area = ROOT / 'projects'
+        project_area = INSTALL_ROOT / 'projects'
         managed_project = (self.portable['enabled'] and not project_area.is_symlink()
                            and project_area.resolve() == project_area
                            and project_area in root.parents)
-        if root == self.state_dir or self.state_dir in root.parents or ((root == ROOT or ROOT in root.parents) and not managed_project):
+        if root == self.state_dir or self.state_dir in root.parents or ((root == INSTALL_ROOT or INSTALL_ROOT in root.parents) and not managed_project):
             raise ValueError('Elige una carpeta de trabajo distinta de los archivos internos de Studio.')
         with self.lock:
             current = next((x for x in self.config['projects'] if x['path'] == str(root)), None)
@@ -292,7 +310,8 @@ class App(DesktopFeatures, StudioFeatures):
             project = self.project()
         except ValueError:
             project = None
-        return {'version': VERSION, 'portable': self.portable['enabled'], 'portable_info': self.portable, 'token': self.token, 'project': project, 'projects': self.config['projects'], 'home': str(user_home()), 'preferences': self.preferences(), 'desktop': self.desktop, 'documents': self.documents, 'defaults': {**DEFAULTS, **self.config.get('defaults', {})}, 'capabilities': {'isolated_tests': self.tests_available(), 'pdf': bool(shutil.which('pdftotext')), 'ocr': bool(shutil.which('tesseract')), 'web': True, 'project_import': True, 'change_detection': True, 'export_formats': ['txt','md','docx','pdf','xlsx','csv'], 'restore': True, 'selected_files': True}, 'conversations': self.list_conversations(), 'active_job': self.active_job}
+        history = self.conversation_page(project=project['id'] if project else None)
+        return {'version': VERSION, 'portable': self.portable['enabled'], 'portable_info': self.portable, 'project': project, 'projects': self.config['projects'], 'home': str(user_home()), 'preferences': self.preferences(), 'desktop': self.desktop, 'documents': self.documents, 'defaults': {**DEFAULTS, **self.config.get('defaults', {})}, 'capabilities': {'isolated_tests': self.tests_available(), 'pdf': bool(shutil.which('pdftotext')), 'ocr': bool(shutil.which('tesseract')), 'web': True, 'project_import': True, 'change_detection': True, 'export_formats': ['txt','md','docx','pdf','xlsx','csv'], 'restore': True, 'selected_files': True}, 'conversations': history['conversations'], 'history': history, 'active_job': self.active_job}
 
     def tests_available(self):
         if self.test_capability is not None:
@@ -389,7 +408,7 @@ class App(DesktopFeatures, StudioFeatures):
             if not p.name.startswith('.') and not p.is_symlink() and p.is_dir():
                 entries.append({'name': p.name, 'path': str(p)})
         entries.sort(key=lambda x: x['name'].casefold())
-        projects = ROOT / 'projects' if self.portable['enabled'] else Path.home() / 'OllamaStudio' / 'Proyectos'
+        projects = INSTALL_ROOT / 'projects' if self.portable['enabled'] else Path.home() / 'OllamaStudio' / 'Proyectos'
         return {'path': str(root), 'parent': str(root.parent), 'entries': entries[:500], 'shortcuts': [{'name': 'Escritorio', 'path': self.desktop}, {'name': 'Documentos', 'path': self.documents}, {'name': 'Mis proyectos', 'path': str(projects)}, {'name': 'Carpeta personal', 'path': str(user_home())}]}
 
     def conversation_path(self, cid):
@@ -407,15 +426,13 @@ class App(DesktopFeatures, StudioFeatures):
         data['updated_at'] = time.time()
         atomic_json(self.conversation_path(data['id']), data)
 
+    def conversation_page(self, *, project=None, q='', limit=40, cursor=''):
+        if project and not ID_RE.fullmatch(project):
+            raise ValueError('Proyecto inválido.')
+        return self.conversation_index.page(project=project, q=q, limit=limit, cursor=cursor)
+
     def list_conversations(self):
-        items = []
-        for path in (self.state_dir / 'conversations').glob('*.json'):
-            try:
-                data = load_json(path)
-                items.append({k: data.get(k) for k in ('id', 'title', 'project_id', 'updated_at')})
-            except (ValueError, OSError):
-                continue
-        return sorted(items, key=lambda x: x.get('updated_at') or 0, reverse=True)[:200]
+        return self.conversation_page(limit=200)['conversations']
 
     def upload(self, payload):
         try:
@@ -634,12 +651,15 @@ class App(DesktopFeatures, StudioFeatures):
             request = {'model': model, 'mode': mode, 'prompt': prompt, 'attachments': current_attachments, 'options': options, 'allow_tests': allow_tests, 'selected_files': selected_files, 'history_omitted': history_omitted, 'web': self.web_config(web_enabled), 'research': research}
             def worker():
                 workspace = None
+                digest = None
+                measured_client = GenerationMetrics(self.client)
                 try:
                     # Reconfirm installed/local model on server; never trust the browser/model name alone.
                     tags = self.client.json('/api/tags').get('models', [])
                     selected = next((m for m in tags if (m.get('name') or m.get('model')) == model), None)
                     if not selected:
                         raise ValueError('Ese modelo no está instalado en Ollama. Actualiza la lista de modelos.')
+                    digest = selected.get('digest')
                     info = self.model_info(model)
                     if info.get('remote_host') or info.get('remote_model') or selected.get('remote_host') or selected.get('remote_model'):
                         raise ValueError('Este modelo remite a un servicio remoto. Selecciona un modelo descargado localmente.')
@@ -655,6 +675,7 @@ class App(DesktopFeatures, StudioFeatures):
                                 info = alternate_info
                                 request['model'] = alternate
                                 job.model = alternate
+                                digest = candidate.get('digest')
                                 job.emit({'type': 'warning', 'text': f'La imagen se analizará con {alternate}, que declara visión.'})
                                 break
                         else:
@@ -691,7 +712,7 @@ class App(DesktopFeatures, StudioFeatures):
                         result = template
                     elif research:
                         job.emit({'type': 'status', 'phase': 'researching', 'text': 'Investigación con lectura de fuentes y cobertura comprobable…'})
-                        result = run_research(prompt=prompt, config=research, client=self.client,
+                        result = run_research(prompt=prompt, config=research, client=measured_client,
                                               model=model, options=options, workspace=workspace,
                                               webtools=WebTools(request['web'], stop=job.stop),
                                               emit=job.emit, stop=job.stop)
@@ -709,11 +730,11 @@ class App(DesktopFeatures, StudioFeatures):
                             job.emit({'type': 'status', 'phase': 'applying',
                                       'text': 'Aplicando el contexto al proyecto…' if applied['sources'] else
                                               'Continuando con el contexto disponible…'})
-                        result = apply_single_python(self.client, workspace, request, job.emit, job.stop) if applied and not initial_reads else None
+                        result = apply_single_python(measured_client, workspace, request, job.emit, job.stop) if applied and not initial_reads else None
                         if result is None and not web_enabled:
-                            result = review_selected_python(self.client, request, job.stop)
+                            result = review_selected_python(measured_client, request, job.stop)
                         if result is None:
-                            result = run_agent(client=self.client, workspace=workspace, request=request,
+                            result = run_agent(client=measured_client, workspace=workspace, request=request,
                                                history=history, emit=job.emit, stop=job.stop)
                         if applied:
                             evidence = result.setdefault('evidence', {})
@@ -733,7 +754,9 @@ class App(DesktopFeatures, StudioFeatures):
                 result.setdefault('evidence', {})['web_enabled'] = web_enabled
                 result['job_id'] = job_id
                 result['created_at'] = time.time()
-                result.setdefault('metrics', {}).update({'elapsed_seconds': round(time.monotonic() - job.started_monotonic, 2), 'first_output_ms': job.first_output_ms})
+                result.setdefault('metrics', {}).update({
+                    **job.timing(), **measured_client.snapshot(), 'model': job.model,
+                    'model_digest': digest, 'context_limit': options['num_ctx']})
                 action_events = [e for e in job.events if e.get('type') == 'action']
                 finished = {'id': uuid.uuid4().hex, 'role': 'assistant', 'content': result.get('text', ''), 'actions': action_events, 'result': result, 'model': job.model, 'mode': mode, 'job_id': job_id, 'created_at': result['created_at']}
                 with self.lock:
@@ -757,6 +780,7 @@ class Server(ThreadingHTTPServer):
     allow_reuse_address = True
     def __init__(self, address, app):
         self.app = app
+        self.sessions = SessionStore()
         super().__init__(address, Handler)
 
 
@@ -773,18 +797,14 @@ class Handler(BaseHTTPRequestHandler):
         if len(args) > 1 and str(args[1]).startswith(('4', '5')):
             sys.stderr.write('Studio HTTP ' + str(args[1]) + '\n')
 
-    def permitted(self, mutation=False):
+    def permitted_origin(self, *, public_navigation=False):
         port = self.server.server_address[1]
-        allowed_hosts = {f'127.0.0.1:{port}', f'localhost:{port}', f'[::1]:{port}'}
-        allowed_origins = {f'http://{h}' for h in allowed_hosts}
-        host = self.headers.get('Host', '')
-        origin = self.headers.get('Origin')
-        public_navigation = self.command == 'GET' and urlsplit(self.path).path in {'/', '/index.html', '/Ollama-Studio.html'} and self.headers.get('Sec-Fetch-Mode') == 'navigate'
-        if host not in allowed_hosts or (origin is not None and origin not in allowed_origins) or (self.headers.get('Sec-Fetch-Site') == 'cross-site' and not public_navigation):
-            return False
-        if mutation and not secrets.compare_digest(self.headers.get('X-Studio-Token', ''), self.server.app.token):
-            return False
-        return True
+        hosts = {f'127.0.0.1:{port}', f'localhost:{port}', f'[::1]:{port}'}
+        return local_origin(self.headers, hosts, public_navigation=public_navigation)
+
+    def session_for(self, origin):
+        values = self.headers.get_all(HEADER, [])
+        return self.server.sessions.authorize(values[0], origin) if len(values) == 1 else None
 
     def send_data(self, data, code=200, content_type='application/json; charset=utf-8', headers=None):
         body = data if isinstance(data, bytes) else json.dumps(data, ensure_ascii=False).encode()
@@ -817,9 +837,9 @@ class Handler(BaseHTTPRequestHandler):
         app = self.server.app
         with app.lock:
             item = app.web_previews.get(key)
-        if not item or time.monotonic() > item[2]:
+        if not item or time.monotonic() > item[2] or not self.server.sessions.active(item[3], 'http://' + host):
             return self.fail('La vista previa expiró. Vuelve a abrirla.', 404)
-        workspace, directory, _ = item
+        workspace, directory, _, _ = item
         try:
             parts = workspace.parts(unquote(path))
             if not parts or parts[:len(directory)] != directory:
@@ -846,17 +866,25 @@ class Handler(BaseHTTPRequestHandler):
         public_preview = re.fullmatch(r'/preview/([a-zA-Z0-9_-]{32})/(.+)', urlsplit(self.path).path)
         if public_preview:
             return self.preview_response(*public_preview.groups())
-        if not self.permitted():
-            self.close_connection = True
-            return self.fail('Acceso permitido únicamente desde Ollama Studio local.', 403)
         parsed = urlsplit(self.path)
         path, query = parsed.path, parse_qs(parsed.query)
+        navigation = path in {'/', '/index.html', '/Ollama-Studio.html'}
+        origin = self.permitted_origin(public_navigation=navigation)
+        if not origin:
+            self.close_connection = True
+            return self.fail('Acceso permitido únicamente desde Ollama Studio local.', 403)
+        if path == '/api/health':
+            return self.send_data({'ok': True, 'version': VERSION})
+        if path.startswith('/api/') and not self.session_for(origin):
+            return self.fail(LOGIN_MESSAGE, 401)
+        if path == LOGIN_PATH:
+            return self.send_data({'ok': True})
         get = lambda key, default=None: query.get(key, [default])[0]
         app = self.server.app
         try:
-            if path in {'/', '/index.html', '/Ollama-Studio.html', '/styles.css', '/app.js'}:
+            if path in {'/', '/index.html', '/Ollama-Studio.html', '/styles.css', '/app.js', '/session.js'}:
                 name = 'index.html' if path in {'/', '/index.html', '/Ollama-Studio.html'} else path[1:]
-                typ = {'index.html': 'text/html; charset=utf-8', 'app.js': 'text/javascript; charset=utf-8', 'styles.css': 'text/css; charset=utf-8'}[name]
+                typ = {'index.html': 'text/html; charset=utf-8', 'app.js': 'text/javascript; charset=utf-8', 'session.js': 'text/javascript; charset=utf-8', 'styles.css': 'text/css; charset=utf-8'}[name]
                 return self.send_data((WEB / name).read_bytes(), content_type=typ)
             if path == '/favicon.ico':
                 return self.send_data(b'', 204, 'image/x-icon')
@@ -925,7 +953,14 @@ class Handler(BaseHTTPRequestHandler):
             if match:
                 return self.send_data(app.probe_snapshot(match[1]))
             if path == '/api/conversations':
-                return self.send_data({'conversations': app.list_conversations()})
+                if not query:
+                    return self.send_data({'conversations': app.list_conversations()})
+                try:
+                    limit = int(get('limit', '40'))
+                except ValueError:
+                    raise ValueError('El límite del historial debe ser un número entero.') from None
+                return self.send_data(app.conversation_page(limit=limit, project=get('project'),
+                                                            q=get('q', ''), cursor=get('cursor', '')))
             match = re.fullmatch(r'/api/conversations/([a-zA-Z0-9_-]+)', path)
             if match:
                 return self.send_data(app.get_conversation(match[1]))
@@ -942,9 +977,26 @@ class Handler(BaseHTTPRequestHandler):
             return
 
     def do_POST(self):
-        if not self.permitted(mutation=True):
+        origin = self.permitted_origin()
+        if not origin:
             self.close_connection = True
-            return self.fail('Sesión local no válida. Actualiza la página antes de continuar.', 403)
+            return self.fail('Acceso permitido únicamente desde Ollama Studio local.', 403)
+        if self.path == LOGIN_PATH:
+            try:
+                code = read_login_code(self)
+            except (ValueError, OSError):
+                self.close_connection = True
+                return self.fail('Solicitud de acceso inválida.', 400)
+            session = self.server.sessions.exchange(code, origin)
+            return self.send_data({'session': session}) if session else self.fail(LOGIN_MESSAGE, 401)
+        session = self.session_for(origin)
+        if not session:
+            self.close_connection = True
+            return self.fail(LOGIN_MESSAGE, 401)
+        if self.path == REVOKE_PATH:
+            self.server.sessions.revoke(session)
+            self.close_connection = True
+            return self.send_data({'ok': True})
         try:
             if self.headers.get('Content-Type', '').split(';')[0] != 'application/json':
                 self.close_connection = True
@@ -958,6 +1010,18 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError('Se esperaba un objeto JSON.')
             path = urlsplit(self.path).path
             app = self.server.app
+            if path == '/api/open-maintenance':
+                if data or not app.portable['enabled']:
+                    raise ValueError('Abre Mantenimiento desde una edición portable de Studio.')
+                from installation_identity import classify
+                if classify(INSTALL_ROOT) not in {'dedicated', 'adopted'}:
+                    raise ValueError('Prepara una instalación dedicada antes de usar Mantenimiento.')
+                env = {k:v for k,v in os.environ.items()
+                       if k not in {'STUDIO_INSTANCE_TOKEN', 'STUDIO_PORTABLE_ROOT', 'STUDIO_PORTABLE_OLLAMA'}}
+                subprocess.Popen(['/bin/bash', str(INSTALL_ROOT/'ABRIR_INSTALADOR.sh')], cwd='/',
+                                 env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, start_new_session=True)
+                return self.send_data({'ok': True}, code=202)
             if path == '/api/preferences':
                 return self.send_data(app.update_preferences(data))
             if path == '/api/models/pull':
@@ -981,7 +1045,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_data({'memory': memo})
             if path == '/api/project/preview':
                 from project_operations import create_preview
-                return self.send_data(create_preview(app, data.get('project'), data.get('path', '')))
+                return self.send_data(create_preview(app, data.get('project'), data.get('path', ''), session))
             if path == '/api/project/sqlite':
                 from project_operations import sqlite_read
                 ws = app.workspace(data.get('project'), readonly=True)
@@ -1091,12 +1155,12 @@ def main():
     parser = argparse.ArgumentParser(description='Ollama Studio ' + VERSION + ' — agente local para tus proyectos')
     parser.add_argument('--port', type=int, default=8765)
     parser.add_argument('--ollama', default='http://127.0.0.1:11434')
-    parser.add_argument('--data-dir', default=str(ROOT / '.portable/data' if (ROOT / 'PORTABLE').is_file() else Path.home() / '.local' / 'share' / 'ollama-studio-v3'))
+    parser.add_argument('--data-dir', default=str(INSTALL_ROOT / '.portable/data' if (INSTALL_ROOT / 'PORTABLE').is_file() else Path.home() / '.local' / 'share' / 'ollama-studio-v3'))
     parser.add_argument('--workdir', help='Carpeta inicial del proyecto (opcional)')
     parser.add_argument('--open', action='store_true', help='Abrir el navegador al iniciar')
     parser.add_argument('--diagnose', action='store_true', help='Mostrar diagnóstico sin modificar proyectos')
     args = parser.parse_args()
-    if (ROOT / 'PORTABLE').is_file() and os.environ.get('STUDIO_PORTABLE_ROOT') != str(ROOT) and not args.diagnose:
+    if (INSTALL_ROOT / 'PORTABLE').is_file() and os.environ.get('STUDIO_PORTABLE_ROOT') != str(INSTALL_ROOT) and not args.diagnose:
         parser.error('Esta edición usa su entorno privado. Inicia con bash INICIAR.sh; no ejecutes el servidor Python directamente.')
     client = OllamaClient(args.ollama)
     if args.diagnose:
@@ -1123,10 +1187,11 @@ def main():
     app.resume_pending()
     url = f'http://127.0.0.1:{port}'
     print(f'\nOllama Studio {VERSION}\nAbre {url}\nCarpeta: {app.project()["path"]}\nPara cerrar: Ctrl+C\n', flush=True)
-    if args.open:
-        threading.Timer(0.8, lambda: webbrowser.open(url)).start()
     try:
-        server.serve_forever(poll_interval=0.2)
+        with server.sessions.local_access(url):
+            if args.open:
+                threading.Thread(target=lambda: webbrowser.open(server.sessions.launch_url(url)), daemon=True).start()
+            server.serve_forever(poll_interval=0.2)
     except KeyboardInterrupt:
         print('\nCerrando Ollama Studio…')
     finally:

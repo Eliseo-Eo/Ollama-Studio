@@ -2,28 +2,37 @@
 from __future__ import annotations
 
 import collections
+import contextlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 import re
-import secrets
+import signal
 import subprocess
 import sys
 import threading
 import time
 import webbrowser
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT/'tools'), str(ROOT)]
-from setup_target import clean_storage, destination, folders, inventory, managed_storage, prepare, recognized, remove_model
+from local_session import HEADER, LOGIN_PATH, REVOKE_PATH, SessionStore, local_origin, read_login_code
+from installation_identity import classify, read_installation
+from private_logs import open_log
+from portable_uninstall import UninstallPlans
+from release_activation import active_code
+from release_health import get, stop_child, validate_release
+from setup_target import CLEANABLE, clean_storage, destination, folders, inventory, managed_storage, prepare, remove_model, unload_model
+from update_release import apply_package, inspect_package, rollback
 MODEL_PROGRESS = re.compile(r'^pulling .+? · (\d{1,3})%$', re.I)
-ARCHIVE_PROGRESS = re.compile(r'^\s*Ollama: (\d{1,3})% · ([\d.]+) GB')
 ASSETS = {
     '/': ('setup.html', 'text/html; charset=utf-8'),
     '/setup.css': ('setup.css', 'text/css; charset=utf-8'),
     '/setup.js': ('setup.js', 'text/javascript; charset=utf-8'),
+    '/session.js': ('session.js', 'text/javascript; charset=utf-8'),
 }
 
 
@@ -32,10 +41,16 @@ class SetupServer(ThreadingHTTPServer):
 
     def __init__(self, address=('127.0.0.1', 0), root=ROOT):
         super().__init__(address, Handler)
-        self.root = root
+        self.root = Path(root).resolve()
+        self.assets = {rl: ((self.root/'web'/name).read_bytes(), mime) for rl, (name, mime) in ASSETS.items()
+                       if (self.root/'web'/name).is_file()}
+        self.child = None
+        self.cancel = threading.Event()
+        self.plans = UninstallPlans()
+        self.plan_owner = {}
         self.host = f'127.0.0.1:{self.server_address[1]}'
         self.origin = 'http://' + self.host
-        self.token = secrets.token_urlsafe(32)
+        self.sessions = SessionStore()
         self.lock = threading.Lock()
         self.events = collections.deque(maxlen=120)
         self.state = {'status': 'idle', 'phase': '', 'progress': None, 'downloaded_gb': None,
@@ -46,91 +61,197 @@ class SetupServer(ThreadingHTTPServer):
         with self.lock:
             return {**self.state, 'log': list(self.events)}
 
-    def start_install(self, *, engine, ocr, developer_tools, folder=None, models=()):
-        with self.lock:
-            if self.state['status'] in {'running', 'closing'}:
-                return False
-            self.events.clear()
-            self.state.update(status='running', phase='Preparando dependencias', progress=None,
-                              downloaded_gb=None, packages=0, total_packages=None, download_plan='',
-                              speed_gb_s=None, eta_seconds=None, started_at=time.time())
-        threading.Thread(target=self.install, args=(engine, ocr, developer_tools, folder, models), daemon=True).start()
-        return True
+    def open_browser(self, url):
+        original_home = os.environ.get('STUDIO_USER_HOME')
+        desktop_runtime = os.environ.get('STUDIO_DESKTOP_RUNTIME')
+        if original_home and desktop_runtime and Path('/usr/bin/xdg-open').is_file():
+            env = dict(os.environ, HOME=original_home, XDG_RUNTIME_DIR=desktop_runtime)
+            for name in ('XDG_CONFIG_HOME','XDG_CACHE_HOME','XDG_DATA_HOME','XDG_STATE_HOME','BROWSER'):
+                env.pop(name, None)
+            subprocess.Popen(['/usr/bin/xdg-open', url], env=env, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            return True
+        return webbrowser.open(url)
 
-    def install(self, engine, ocr, developer_tools, folder, models):
-        options = [flag for enabled, flag in ((ocr, '--ocr'), (developer_tools, '--developer-tools')) if enabled]
+    def start(self, operation, target, phase, function, *, cancellable=True):
+        with self.lock:
+            if self.state['status'] in {'running', 'closing'} or self.state.get('server_closing'):
+                raise ValueError('Espera a que termine la operación en curso.')
+            self.events.clear()
+            self.cancel = threading.Event()
+            self.state = {'status':'running', 'operation':operation, 'phase':phase, 'progress':None,
+                          'downloaded_gb':None, 'packages':0, 'total_packages':None, 'download_plan':'',
+                          'speed_gb_s':None, 'eta_seconds':None, 'started_at':time.time(), 'target':str(target),
+                          'cancellable':cancellable}
+        threading.Thread(target=self.perform, args=(function,), daemon=True).start()
+
+    def report(self, phase):
+        with self.lock:
+            self.state.update(phase=phase, progress=None, downloaded_bytes=None, total_bytes=None, downloaded_gb=None,
+                              speed_gb_s=None, eta_seconds=None)
+
+    def perform(self, function):
         try:
-            target = destination(self.root, folder)
-            prepare(self.root, target)
+            result, message = function()
+        except InterruptedError as exc:
             with self.lock:
-                self.state.update(target=str(target))
-            self.run_stage('portable_bootstrap.sh', options, target)
-            if engine:
-                with self.lock:
-                    self.state.update(phase='Preparando el motor Ollama', progress=None, downloaded_gb=None,
-                                      packages=0, total_packages=None, download_plan='')
-                self.run_stage('INSTALAR.sh', options, target)
-                if models:
-                    with self.lock:
-                        self.state.update(phase='Descargando modelos seleccionados', progress=None, downloaded_gb=None)
-                    flags = ['--models', '--no-open']
-                    for model in models:
-                        flags.extend(('--model', model))
-                    self.run_stage('INICIAR.sh', flags, target)
-        except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+                self.events.append(str(exc))
+                self.state.update(status='cancelled', phase='Operación cancelada. Puedes reintentar.', cancellable=False)
+        except (OSError, ValueError, subprocess.SubprocessError, zipfile.BadZipFile) as exc:
             with self.lock:
-                self.events.append(str(exc) if isinstance(exc, (OSError, ValueError)) else
-                                   f'La preparación terminó con código {exc.returncode}. Revisa los detalles.')
-                self.state.update(status='error', phase='La instalación quedó incompleta')
+                details = str(exc) if isinstance(exc, (ValueError, OSError)) else (
+                    f'Una comprobación o proceso terminó con código {exc.returncode}.' if
+                    isinstance(exc, subprocess.CalledProcessError) else 'El componente no respondió a tiempo.')
+                self.events.append(details[:700])
+                self.state.update(status='error', phase='No se completó la operación. Revisa el registro para reintentar.',
+                                  cancellable=False)
         else:
+            self_removed = result.get('root_absent') and self.root == Path(self.state['target'])
             with self.lock:
-                self.state.update(status='done', phase='Instalación completada')
-                if self.state['progress'] is not None:
-                    self.state['progress'] = 100
+                complete = result.get('complete', True)
+                self.state.update(status='done' if complete else 'error', phase=message, result=result, cancellable=False,
+                                  server_closing=bool(self_removed))
+            if self_removed:
+                # Wait briefly for the browser to collect the receipt, even if it is already closed.
+                closer = threading.Timer(6, self.shutdown)
+                closer.daemon = True
+                closer.start()
+
+    def request_cancel(self):
+        with self.lock:
+            if self.state['status'] != 'running' or not self.state.get('cancellable'):
+                raise ValueError('Esta fase no se puede cancelar.')
+            self.cancel.set()
+            self.state.update(phase='Cancelando. Espera al cierre de procesos propios.', cancellable=False)
+            child = self.child
+        if child is not None:
+            self.signal_stage(child, signal.SIGTERM)
+            closer = threading.Timer(7, self.signal_stage, args=(child, signal.SIGKILL))
+            closer.daemon = True
+            closer.start()
+
+    def signal_stage(self, child, signum):
+        with self.lock:
+            if self.child is child and child.poll() is None:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(child.pid, signum)
+
+    def install(self, target, *, engine, ocr, developer_tools, models=(), import_from=None):
+        prepare(self.root, target, import_from=import_from, cancel=self.cancel)
+        options = [flag for enabled, flag in ((ocr, '--ocr'), (developer_tools, '--developer-tools')) if enabled]
+        self.report('Verificando requisitos y preparando dependencias')
+        if engine:
+            self.run_stage('INSTALAR.sh', options, target)
+        else:
+            self.run_stage('portable_bootstrap.sh', options, target)
+        if models:
+            self.report('Descargando modelos seleccionados')
+            flags = ['--models', '--no-open']
+            for model in models:
+                flags.extend(('--model', model))
+            self.run_stage('INICIAR.sh', flags, target)
+        self.report('Verificando el entorno, el backend y la interfaz')
+        result = validate_release(active_code(target), target, engine=engine, cancel=self.cancel)
+        return result, 'Instalación verificada.'
+
+    def launch(self, target):
+        from local_session import local_launch_url
+        from portable_runtime import choose_port, child_environment, layout, owned_instance
+        paths = layout(target, create=False)
+        info = inventory(target)
+        if not (info['components']['base'] and info['components']['engine']):
+            raise ValueError('Prepara y verifica el entorno y el motor antes de abrir Studio.')
+        state = owned_instance(paths)
+        if state is None:
+            port = choose_port(8765)
+            env = child_environment(paths, port)
+            self.report('Iniciando y verificando el servicio privado')
+            with open_log(paths['logs']/'launch.log') as log:
+                child = subprocess.Popen(['/bin/bash', str(target/'INICIAR.sh'), '--offline', '--no-model', '--no-open',
+                                          '--port', str(port)], cwd=target, env=env, stdin=subprocess.DEVNULL,
+                                         stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+            deadline = time.monotonic() + 55
+            while time.monotonic() < deadline and child.poll() is None:
+                state = owned_instance(paths)
+                if state and state.get('ui_url'):
+                    break
+                time.sleep(.1)
+            else:
+                stop_child(child)
+                raise ValueError('No se verificó el arranque. Revisa launch.log dentro de la instalación.')
+        if not state or not state.get('ui_url'):
+            raise ValueError('Studio todavía está iniciando. Inténtalo de nuevo.')
+        port = urlsplit(state['ui_url']).port
+        status, raw = get(port, 'GET', '/api/health')
+        if status != 200 or json.loads(raw).get('version') != inventory(target)['version']:
+            raise ValueError('La versión que respondió no es la de esta instalación.')
+        result = {'backend':True}
+        try:
+            result['browser_requested'] = bool(self.open_browser(local_launch_url(port)))
+        except (OSError, ValueError):
+            result['browser_requested'] = False
+        message = 'Studio está listo.' if result['browser_requested'] else (
+            'Studio está listo. Abre su lanzador para iniciar sesión en el navegador.')
+        return result, message
 
     def run_stage(self, script, options, target):
         command = ['/bin/bash', str(target / script), *options]
-        env = {**os.environ, 'TERM': 'dumb', 'NO_COLOR': '1'}
+        env = {**os.environ, 'TERM':'dumb', 'NO_COLOR':'1', 'STUDIO_SETUP_PROGRESS':'1'}
         previous = None
-        with subprocess.Popen(command, cwd=target, env=env, stdin=subprocess.DEVNULL,
-                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                              encoding='utf-8', errors='replace') as child:
-            for line in child.stdout:
-                value = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', line).strip()
-                if not value:
-                    continue
-                with self.lock:
-                    self.events.append(value[:700])
-                    match = ARCHIVE_PROGRESS.match(value)
-                    if match:
-                        progress, downloaded = min(100, int(match[1])), float(match[2])
-                        now = time.monotonic()
-                        speed = (downloaded - previous[0]) / (now - previous[1]) if previous and now > previous[1] else 0
-                        eta = (downloaded * (100 - progress) / progress / speed
-                               if speed > 0 and 0 < progress < 100 else None)
-                        previous = downloaded, now
-                        self.state.update(phase='Descargando Ollama', progress=progress, downloaded_gb=downloaded,
-                                          speed_gb_s=speed if speed > 0 else None, eta_seconds=eta)
-                    elif model := MODEL_PROGRESS.match(value):
-                        self.state.update(phase='Descargando una capa del modelo', progress=min(100, int(model[1])),
-                                          downloaded_gb=None)
-                    elif summary := re.fullmatch(r'Install:\s+(\d+) packages?', value):
-                        self.state['total_packages'] = int(summary[1])
-                    elif value.startswith('Total download:'):
-                        self.state['download_plan'] = value.partition(':')[2].strip()
-                    elif value.startswith('Linking '):
-                        self.state['packages'] += 1
-                    elif value.startswith('Verificando y descomprimiendo Ollama'):
-                        self.state.update(phase='Verificando y descomprimiendo Ollama',
-                                          progress=None, downloaded_gb=None, speed_gb_s=None, eta_seconds=None)
-                    elif value.startswith('Instalando el buscador'):
-                        self.state['phase'] = 'Instalando búsqueda web'
-            code = child.wait()
+        with self.lock:
+            if self.cancel.is_set():
+                raise InterruptedError('Operación cancelada antes de iniciar el proceso.')
+            child = subprocess.Popen(command, cwd=target, env=env, stdin=subprocess.DEVNULL,
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                     start_new_session=True, encoding='utf-8', errors='replace')
+            self.child = child
+        try:
+            with child:
+                for line in child.stdout:
+                    value = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', line).strip()
+                    if not value:
+                        continue
+                    with self.lock:
+                        if self.cancel.is_set():
+                            continue
+                        if exact := re.fullmatch(r'STUDIO_DOWNLOAD (\d+) (\d+)', value):
+                            downloaded, total = map(int, exact.groups())
+                            now = time.monotonic()
+                            speed = (downloaded - previous[0]) / (now - previous[1]) if previous and now > previous[1] else 0
+                            eta = (total - downloaded) / speed if speed > 0 else None
+                            previous = downloaded, now
+                            self.state.update(phase='Descargando Ollama', progress=round(100*downloaded/total,1),
+                                              downloaded_bytes=downloaded, total_bytes=total, downloaded_gb=downloaded/1e9,
+                                              speed_gb_s=speed/1e9 if speed > 0 else None, eta_seconds=eta)
+                            continue
+                        self.events.append(value[:700])
+                        if model := MODEL_PROGRESS.match(value):
+                            self.state.update(phase='Descargando una capa del modelo', progress=min(100, int(model[1])),
+                                              downloaded_gb=None, downloaded_bytes=None, total_bytes=None)
+                        elif summary := re.fullmatch(r'Install:\s+(\d+) packages?', value):
+                            self.state['total_packages'] = int(summary[1])
+                        elif value.startswith('Total download:'):
+                            self.state['download_plan'] = value.partition(':')[2].strip()
+                        elif value.startswith('Linking '):
+                            self.state['packages'] += 1
+                        elif value.startswith('Verificando y descomprimiendo Ollama'):
+                            self.state.update(phase='Verificando y descomprimiendo Ollama', progress=None,
+                                              downloaded_bytes=None, total_bytes=None, speed_gb_s=None, eta_seconds=None)
+                code = child.wait()
+        finally:
+            with self.lock:
+                self.child = None
+        if self.cancel.is_set():
+            raise InterruptedError('Los procesos de preparación terminaron. Puedes reintentar componentes incompletos.')
         if code:
             raise subprocess.CalledProcessError(code, command)
 
 
 class Handler(BaseHTTPRequestHandler):
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(15)
+
     def log_message(self, *_):
         pass
 
@@ -147,19 +268,26 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(value)
 
-    def allowed(self, *, api=False):
-        if (self.headers.get('Host') != self.server.host
-                or self.headers.get('Origin') not in (None, self.server.origin)
-                or self.headers.get('Sec-Fetch-Site') == 'cross-site'):
-            return False
-        return not api or secrets.compare_digest(
-            self.headers.get('X-Setup-Token', '').encode('utf-8'), self.server.token.encode())
+    def request_origin(self, *, public_navigation=False):
+        return local_origin(self.headers, {self.server.host}, public_navigation=public_navigation)
+
+    def session_for(self, origin):
+        values = self.headers.get_all(HEADER, [])
+        return self.server.sessions.authorize(values[0], origin) if len(values) == 1 else None
+
+    def do_OPTIONS(self):
+        self.close_connection = True
+        return self.send(403, {'error': 'El instalador no admite acceso desde otra página.'})
 
     def do_GET(self):
         parsed = urlsplit(self.path)
-        api = parsed.path.startswith('/api/')
-        if not self.allowed(api=api):
-            return self.send(403, {'error': 'Abre el enlace generado por el instalador.'})
+        origin = self.request_origin(public_navigation=parsed.path == '/')
+        if not origin:
+            return self.send(403, {'error': 'Abre el instalador desde su lanzador local.'})
+        if parsed.path.startswith('/api/') and not self.session_for(origin):
+            return self.send(401, {'error': 'Vuelve a abrir el instalador desde su lanzador.'})
+        if parsed.path == LOGIN_PATH:
+            return self.send(200, {'ok': True})
         if parsed.path == '/api/setup':
             return self.send(200, self.server.snapshot())
         values = parse_qs(parsed.query)
@@ -181,19 +309,40 @@ class Handler(BaseHTTPRequestHandler):
                     engine_bytes = None
                 info.update(engine_bytes=engine_bytes, engine_free_bytes=9 * 1024**3,
                             cpu=hardware.get('cpu') or {}, ram=hardware.get('ram') or {},
-                            storage=managed_storage(target) if recognized(target) else {},
+                            swap=hardware.get('swap') or {}, release_version=(self.server.root/'VERSION').read_text().strip(),
+                            platform={'system': sys.platform, 'architecture': os.uname().machine},
                             gpus=gpu, models=catalogue_for_hardware(gpu, info['installed_models']))
                 return self.send(200, info)
         except (OSError, ValueError) as exc:
             return self.send(400, {'error': str(exc)})
-        if self.path not in ASSETS:
+        asset = self.server.assets.get(parsed.path)
+        if not asset:
             return self.send(404, {'error': 'Página no disponible.'})
-        name, mime = ASSETS[self.path]
-        self.send(200, (self.server.root / 'web' / name).read_bytes(), mime)
+        body, mime = asset
+        self.send(200, body, mime)
 
     def do_POST(self):
-        if not self.allowed(api=True):
-            return self.send(403, {'error': 'Sesión de instalación no autorizada.'})
+        origin = self.request_origin()
+        if not origin:
+            self.close_connection = True
+            return self.send(403, {'error': 'Abre el instalador desde su lanzador local.'})
+        message = 'Vuelve a abrir el instalador desde su lanzador.'
+        if self.path == LOGIN_PATH:
+            try:
+                code = read_login_code(self)
+            except (ValueError, OSError):
+                self.close_connection = True
+                return self.send(400, {'error': 'Solicitud de acceso inválida.'})
+            session = self.server.sessions.exchange(code, origin)
+            return self.send(200, {'session': session}) if session else self.send(401, {'error': message})
+        session = self.session_for(origin)
+        if not session:
+            self.close_connection = True
+            return self.send(401, {'error': message})
+        if self.path == REVOKE_PATH:
+            self.server.sessions.revoke(session)
+            self.close_connection = True
+            return self.send(200, {'ok': True})
         try:
             size = int(self.headers.get('Content-Length', '0'))
             if not 0 < size <= 8192 or self.headers.get_content_type() != 'application/json':
@@ -201,133 +350,137 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(self.rfile.read(size))
         except (TypeError, ValueError):
             return self.send(400, {'error': 'Solicitud inválida.'})
-        if self.path == '/api/start':
-            required = {'engine', 'ocr', 'developer_tools'}
-            if (not isinstance(data, dict) or not required <= set(data)
-                    or set(data) - required - {'folder', 'models'}
-                    or any(type(data[key]) is not bool for key in required)):
-                return self.send(400, {'error': 'Selección de componentes inválida.'})
-            models = data.get('models', [])
-            if models:
-                from portable_catalog import find_model
-                if (not isinstance(models, list) or not data['engine'] or len(models) > 10
-                        or any(not isinstance(tag, str) or not find_model(tag) or find_model(tag)['tag'] != tag for tag in models)):
-                    return self.send(400, {'error': 'Selecciona modelos reconocidos y activa el motor Ollama.'})
-            if not self.server.start_install(**data):
-                return self.send(409, {'error': 'El instalador ya está ocupado.'})
+        try:
+            return self.perform_request(data, session)
+        except (ValueError, OSError, subprocess.SubprocessError, zipfile.BadZipFile) as exc:
+            return self.send(400, {'error': str(exc)})
+
+    def perform_request(self, data, session):
+        if not isinstance(data, dict):
+            raise ValueError('Envía un objeto JSON válido.')
+        if self.path == '/api/cancel' and data == {}:
+            self.server.request_cancel()
             return self.send(202, self.server.snapshot())
-        if self.path in {'/api/maintenance', '/api/launch'}:
-            try:
-                if not isinstance(data, dict):
-                    raise ValueError('Solicitud de administración inválida.')
-                target = destination(self.server.root, data.get('folder'))
-                if not recognized(target):
-                    raise ValueError('Elige una copia reconocida.')
-                with self.server.lock:
-                    if self.server.state['status'] in {'running', 'closing'}:
-                        raise ValueError('Espera a que termine la operación en curso.')
-                    if self.path == '/api/launch':
-                        if not all(inventory(target)['components'][name] for name in ('base', 'engine')):
-                            raise ValueError('Prepara el entorno y el motor antes de iniciar Studio.')
-                        with open(os.devnull, 'wb') as log:
-                            subprocess.Popen(['/bin/bash', str(target/'INICIAR.sh'), '--offline', '--no-model'],
-                                             cwd=target, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                                             start_new_session=True)
-                        return self.send(200, {'ok': True})
-                    operation, value = data.get('operation'), data.get('value')
-                    if operation == 'profile':
-                        if value not in ('base', 'ocr', 'developer', 'extended'):
-                            raise ValueError('Perfil inválido.')
-                    elif operation == 'storage':
-                        if value not in ('cache', 'environment_backups'):
-                            raise ValueError('Recurso inválido.')
-                    elif operation == 'model':
-                        if not isinstance(value, str) or not 1 <= len(value) <= 180:
-                            raise ValueError('Modelo inválido.')
-                    else:
-                        raise ValueError('Operación inválida.')
-                    self.server.events.clear()
-                    self.server.state.update(status='running', phase='Aplicando cambios en esta copia',
-                                             progress=None, downloaded_gb=None, packages=0,
-                                             total_packages=None, download_plan='', target=str(target))
-                def maintain():
-                    try:
-                        if operation == 'profile':
-                            self.server.run_stage('portable_bootstrap.sh', ['--profile', value], target)
-                        elif operation == 'storage':
-                            released = clean_storage(target, value)
-                            with self.server.lock:
-                                self.server.events.append(f'Espacio recuperado medido: {released} bytes.')
-                        else:
-                            remove_model(target, value)
-                    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
-                        with self.server.lock:
-                            self.server.events.append(str(exc))
-                            self.server.state.update(status='error', phase='No se pudo completar la operación')
-                    else:
-                        with self.server.lock:
-                            self.server.state.update(status='done', phase='Administración completada')
-                threading.Thread(target=maintain, daemon=True).start()
-                return self.send(202, self.server.snapshot())
-            except (ValueError, OSError) as exc:
-                return self.send(400, {'error': str(exc)})
-        if self.path in {'/api/uninstall-plan', '/api/uninstall'}:
-            try:
-                if not isinstance(data, dict) or type(data.get('keep')) is not bool:
-                    raise ValueError('Selecciona el alcance de desinstalación.')
-                target = destination(self.server.root, data.get('folder'))
-                mode = '--keep-projects' if data['keep'] else '--all'
-                if not recognized(target):
-                    raise ValueError('No se encontró una copia reconocida de Ollama Studio.')
-                with self.server.lock:
-                    if self.server.state['status'] in {'running', 'closing'}:
-                        raise ValueError('Espera a que termine la preparación.')
-                    if self.path == '/api/uninstall':
-                        if data.get('confirmation') != str(target):
-                            raise ValueError('Confirma la ruta exacta de la copia.')
-                        self.server.state.update(status='running', phase='Desinstalando la copia seleccionada',
-                                                 progress=None, downloaded_gb=None)
-                if self.path == '/api/uninstall-plan':
-                    plan = subprocess.run(['/bin/bash', str(target/'DESINSTALAR.sh'), '--preview', mode],
-                                          cwd=target, capture_output=True, text=True, timeout=30)
-                    if plan.returncode:
-                        raise ValueError(plan.stderr.strip() or plan.stdout.strip() or 'La copia no pasó la verificación.')
-                    return self.send(200, {'plan': plan.stdout, 'target': str(target)})
-                def remove():
-                    try:
-                        self.server.run_stage('DESINSTALAR.sh', [mode, '--yes', '--confirm-root', str(target)], target)
-                    except (OSError, subprocess.CalledProcessError):
-                        with self.server.lock:
-                            self.server.state.update(status='error', phase='La desinstalación se interrumpió')
-                    else:
-                        with self.server.lock:
-                            self.server.state.update(status='done', phase='Desinstalación completada')
-                threading.Thread(target=remove, daemon=True).start()
-                return self.send(202, self.server.snapshot())
-            except (ValueError, OSError, subprocess.SubprocessError) as exc:
-                return self.send(400, {'error': str(exc)})
+        if self.path == '/api/update-plan':
+            return self.send(200, inspect_package(data.get('package')))
         if self.path == '/api/close' and data == {}:
             with self.server.lock:
                 if self.server.state['status'] == 'running':
-                    return self.send(409, {'error': 'Espera a que termine la instalación.'})
+                    return self.send(409, {'error': 'Espera a que termine la operación.'})
                 self.server.state['status'] = 'closing'
             self.send(200, {'ok': True})
             threading.Thread(target=self.server.shutdown, daemon=True).start()
             return
-        self.send(404, {'error': 'Acción no disponible.'})
+        if self.path not in {'/api/start','/api/launch','/api/maintenance','/api/uninstall-plan','/api/uninstall'}:
+            return self.send(404, {'error': 'Acción no disponible.'})
+        server = self.server
+        target = destination(server.root, data.get('folder'))
+        if self.path == '/api/start':
+            required = {'engine','ocr','developer_tools'}
+            if (not required <= set(data) or set(data)-required-{'folder','models','import_from'}
+                    or any(type(data[k]) is not bool for k in required)):
+                raise ValueError('Selección de componentes inválida.')
+            config = {k:data[k] for k in required}
+            models = data.get('models', [])
+            if not isinstance(models, list) or len(models) > 14 or any(not isinstance(tag, str) for tag in models):
+                raise ValueError('Selección de modelos inválida.')
+            from portable_catalog import find_model
+            if models and (not config['engine'] or any(find_model(tag) is None for tag in models)):
+                raise ValueError('Selecciona el motor y modelos admitidos del catálogo.')
+            info = inventory(target)
+            if info['identity_kind'] not in {'absent','dedicated','adopted'}:
+                raise ValueError('La carpeta no es una instalación registrada. Elige un destino nuevo.')
+            minimum = (9 * 1024**3 if config['engine'] and not info['components']['engine'] else 2 * 1024**3)
+            if info['free_bytes'] < minimum:
+                raise ValueError('El volumen carece del espacio estimado. Libera espacio o elige otro volumen.')
+            server.start('install', target, 'Preparando la instalación', lambda: server.install(target, **config, models=models, import_from=data.get('import_from')))
+            return self.send(202, server.snapshot())
+        if target == server.root and classify(target) not in {'dedicated','adopted'}:
+            raise ValueError('La distribución no se puede administrar como si fuera una instalación.')
+        read_installation(target)
+        if self.path == '/api/launch':
+            server.start('launch', target, 'Comprobando la instalación', lambda: server.launch(target), cancellable=False)
+        elif self.path == '/api/maintenance':
+            operation, value = data.get('operation'), data.get('value')
+            if not isinstance(operation, str) or operation not in {'profile','storage','scan','model','model-unload','verify','repair','update','rollback','diagnostic'}:
+                raise ValueError('Operación inválida.')
+            if operation == 'profile' and (not isinstance(value, str) or value not in {'base','ocr','developer','extended'}):
+                raise ValueError('Perfil inválido.')
+            if operation == 'storage' and (not isinstance(value, str) or value not in {*CLEANABLE,'environment_backups','old_generations'}):
+                raise ValueError('Recurso no administrado.')
+            if operation in {'model','model-unload'} and (not isinstance(value, str) or not 1 <= len(value) <= 180):
+                raise ValueError('Modelo inválido.')
+            def maintenance():
+                target_info = inventory(target)
+                engine = target_info['components']['engine']
+                def verify(code, root):
+                    return validate_release(code, root, engine=engine, cancel=server.cancel)
+                if operation == 'scan':
+                    return {'storage':managed_storage(target, server.cancel)}, 'Inventario de almacenamiento listo.'
+                if operation == 'profile':
+                    server.run_stage('portable_bootstrap.sh', ['--profile',value], target)
+                    result = verify(active_code(target), target)
+                elif operation == 'storage':
+                    result = {'volume_change_bytes':clean_storage(target, value)}
+                elif operation == 'model':
+                    remove_model(target, value)
+                    result = {'model':value}
+                elif operation == 'model-unload':
+                    unload_model(target, value, server.cancel)
+                    result = {'unloaded':value}
+                elif operation == 'repair':
+                    server.run_stage('INSTALAR.sh' if engine else 'portable_bootstrap.sh', ['--repair'], target)
+                    result = verify(active_code(target), target)
+                elif operation == 'update':
+                    result = apply_package(target, data.get('package'), data.get('sha256'),
+                                           verify=verify, report=server.report, cancel=server.cancel)
+                elif operation == 'rollback':
+                    result = rollback(target, verify=verify, report=server.report, cancel=server.cancel)
+                elif operation == 'diagnostic':
+                    result = {'diagnostic':{k:target_info[k] for k in ('version','identity_kind','generation','components','free_bytes')}}
+                else:
+                    result = verify(active_code(target), target)
+                return result, 'Operación de mantenimiento comprobada.'
+            server.start(operation, target, 'Preparando el mantenimiento', maintenance,
+                         cancellable=operation not in {'storage','model','diagnostic'})
+        else:
+            keep = data.get('keep')
+            if type(keep) is not bool:
+                raise ValueError('Selecciona el alcance de desinstalación.')
+            if self.path == '/api/uninstall-plan':
+                with server.lock:
+                    if server.state['status'] in {'running','closing'}:
+                        raise ValueError('Espera a que termine la operación en curso.')
+                    plan = server.plans.issue(target, keep_projects=keep)
+                    server.plan_owner = {plan['operation_id']: session}
+                return self.send(200, plan)
+            operation_id = data.get('operation_id')
+            if not isinstance(operation_id, str) or not server.plan_owner.get(operation_id) == session:
+                raise ValueError('Revisa otra vez la vista previa desde esta sesión.')
+            def uninstall():
+                result = server.plans.consume(operation_id, target, data.get('confirmation'), keep_projects=keep)
+                if not result.get('complete', False):
+                    return result, 'Eliminación incompleta. Revisa los procesos y el alcance del recibo.'
+                if result.get('root_absent'):
+                    return result, ('Raíz eliminada. Este instalador se cerrará.' if target == server.root
+                                    else 'Raíz y servicios de la instalación eliminados.')
+                return result, 'Eliminación parcial. Se conservaron el código y los proyectos.'
+            server.start('uninstall', target, 'Verificando identidad y cerrando procesos propios', uninstall, cancellable=False)
+        return self.send(202, server.snapshot())
 
 
 def main():
     if os.geteuid() == 0:
         raise SystemExit('Abre el instalador con tu usuario normal.')
     with SetupServer() as server:
-        url = f'{server.origin}/#{server.token}'
-        print(f'Instalador de Ollama Studio\n{url}', flush=True)
-        threading.Thread(target=webbrowser.open, args=(url,), daemon=True).start()
+        print(f'Instalador de Ollama Studio\n{server.origin}', flush=True)
         try:
-            server.serve_forever()
+            with server.sessions.local_access(server.origin):
+                threading.Thread(target=lambda: server.open_browser(server.sessions.launch_url(server.origin)), daemon=True).start()
+                server.serve_forever()
         except KeyboardInterrupt:
-            # Leave a transaction running to completion, including when the browser is closed.
+            with contextlib.suppress(ValueError):
+                server.request_cancel()
             while server.snapshot()['status'] == 'running':
                 threading.Event().wait(.25)
 
