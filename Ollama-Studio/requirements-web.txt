@@ -1,0 +1,2 @@
+# Optional. Install with INSTALAR_WEB.sh; core offline features use stdlib.
+ddgs==9.16.1

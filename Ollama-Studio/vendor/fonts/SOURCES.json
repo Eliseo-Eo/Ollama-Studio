@@ -1,0 +1,35 @@
+{
+  "description": "Unmodified freely redistributable TrueType fonts, packaged for offline PDF export. Sources and original licenses accompany each family.",
+  "files": [
+    {
+      "file": "DejaVuSans.ttf",
+      "sha256": "57f73e11f51999432bf7ab22ce55b6f945d5eca1bf824404cfa9ec2e3718c84e",
+      "license": "LICENSE-DejaVu.txt",
+      "upstream": "https://dejavu-fonts.github.io/"
+    },
+    {
+      "file": "DejaVuSans-Bold.ttf",
+      "sha256": "a4c5bc453ca281d90ea079e596da7ae0dfeb5777497c29ec254e76d97ff6f890",
+      "license": "LICENSE-DejaVu.txt",
+      "upstream": "https://dejavu-fonts.github.io/"
+    },
+    {
+      "file": "DejaVuSans-Oblique.ttf",
+      "sha256": "e2f09289f4276309a36b9a93e5a0ac64957ef3eb7158151b243d41f667151ee4",
+      "license": "LICENSE-DejaVu.txt",
+      "upstream": "https://dejavu-fonts.github.io/"
+    },
+    {
+      "file": "DejaVuSansMono.ttf",
+      "sha256": "54bf827eb99404e8f430c330ad30f063334f637eba0109b6a18d4f566a8e9dd8",
+      "license": "LICENSE-DejaVu.txt",
+      "upstream": "https://dejavu-fonts.github.io/"
+    },
+    {
+      "file": "NotoSansSymbols2-Regular.ttf",
+      "sha256": "876598db5f1e3bef2bc77c4d94c5b0d5d2c1620be4878a06f18fb5434e331688",
+      "license": "LICENSE-Noto.txt",
+      "upstream": "https://github.com/notofonts/symbols"
+    }
+  ]
+}
