@@ -5,6 +5,8 @@ JSON compatibility accepts a complete typed envelope, not JSON scraped from pros
 """
 from __future__ import annotations
 
+from studio_preferences import ollama_options
+
 import copy
 from datetime import datetime
 import hashlib
@@ -1355,8 +1357,8 @@ def run_agent(*, client, workspace, request: dict, history: list[dict], emit: Ca
                 emit({"type": "warning", "text": note})
                 return result("incomplete", note)
             payload = {"model": model, "messages": copy.deepcopy(messages), "stream": True,
-                       "options": {"num_ctx": context, "num_predict": output, "temperature": temperature},
-                       "keep_alive": "5m"}
+                       "options": {"num_ctx": context, "num_predict": output, "temperature": temperature, **ollama_options(options)},
+                       "keep_alive": options.get("keep_alive_seconds", "5m")}
             if finalizing_no_progress:
                 payload["format"] = schema
             elif protocol == "native":

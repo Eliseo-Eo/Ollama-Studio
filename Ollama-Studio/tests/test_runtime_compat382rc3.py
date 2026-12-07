@@ -31,7 +31,7 @@ def contents():
 
 
 def release(files):
-    return {'version': '3.8.2', 'application': 'Ollama Studio', 'root_folder': 'Ollama-Studio',
+    return {'version': files['VERSION'].decode().strip(), 'application': 'Ollama Studio', 'root_folder': 'Ollama-Studio',
             'models_included': False, 'private_runtime_included': False,
             'files': [{'path': name, 'bytes':len(data), 'sha256':hashlib.sha256(data).hexdigest(), 'mode':'0o644'}
                       for name,data in sorted(files.items())]}

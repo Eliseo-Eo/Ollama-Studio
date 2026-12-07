@@ -110,6 +110,16 @@ class HttpTests(unittest.TestCase):
         finally:
             connection.close()
 
+    def test_private_compute_catalog_lookup_and_benchmark_require_authentication(self):
+        for method, route, data in (('GET', '/api/compute', None), ('POST', '/api/compute', {'selection': {'mode': 'cpu'}}),
+                                    ('POST', '/api/benchmarks', {}), ('GET', '/api/benchmarks', None),
+                                    ('GET', '/api/benchmark/export?format=csv', None),
+                                    ('POST', '/api/model-catalog/lookup', {'tag': 'demo:1b'})):
+            with self.subTest(route=route):
+                self.assertEqual(self.request(method, route, data, token=False)[0], 401)
+        self.assertEqual(self.request('GET', '/api/compute')[1]['available'], False)
+        self.assertEqual(self.request('POST', '/api/compute', {'selection': {'mode': 'cpu'}})[0], 400)
+
     def run_payload(self, **kwargs):
         data = {'request_id': 'fixture-request', 'project': self.project_id,
                 'model': 'fixture:3b', 'mode': 'agent',

@@ -8,7 +8,7 @@ import threading
 from types import SimpleNamespace
 import unittest
 
-from hardware_monitor import HardwareMonitor, GPU_QUERY
+from hardware_monitor import HardwareMonitor, GPU_QUERY, NVIDIA_EXTRAS
 from model_advisor import advise_models, equipment_profile, recommendation
 
 
@@ -95,7 +95,8 @@ class HardwareTests(unittest.TestCase):
     def test_ram_uses_available_not_memfree_or_process_memory(self):
         sample = self.monitor.sample()
         self.assertEqual(sample['ram'], {'total': 16384000 * 1024, 'available': 8192000 * 1024,
-                                         'used': 8192000 * 1024, 'percent': 50.0})
+                                         'used': 8192000 * 1024, 'percent': 50.0,
+                                         'free': 1024 * 1024, 'pressure_avg10': {}})
         self.assertEqual(sample['swap'], {'total': 2097152 * 1024, 'used': 524288 * 1024})
 
     def test_missing_available_does_not_count_reclaimable_cache_as_used(self):
@@ -116,7 +117,7 @@ class HardwareTests(unittest.TestCase):
         self.assertEqual(gpu['vendor'], 'NVIDIA')
         self.assertEqual(gpu['measurement_status'], 'measured')
         argv, options = self.calls[0]
-        self.assertIn('--query-gpu=' + GPU_QUERY, argv)
+        self.assertIn('--query-gpu=' + GPU_QUERY + ',' + ','.join(NVIDIA_EXTRAS), argv)
         self.assertIn('--format=csv,noheader,nounits', argv)
         self.assertEqual(options['timeout'], 3)
         self.assertFalse(options.get('shell', False))
@@ -431,9 +432,10 @@ class AdvisorTests(unittest.TestCase):
         self.assertIn('no se suma VRAM', result['detail'])
 
     def test_loaded_model_memory_reuse_is_labeled_separately_from_free(self):
-        runtime = {'gpus': [{'name': 'GPU real', 'total': 16384, 'free': 1024, 'used': 15360}],
-                   'running': [{'name': 'loaded', 'size_vram': 6 * GIB}]}
-        items, _ = advise_models([{'name': 'loaded', 'size': 6 * GIB}, {'name': 'other', 'size': 6 * GIB}], runtime)
+        runtime = {'gpus': [{'name': 'GPU real', 'total': 16384, 'free': 1024, 'used': 15360,
+                             'attribution': {'own_vram_mib': 6144}}],
+                   'running': [{'name': 'loaded', 'digest': 'fixture-digest', 'size_vram': 6 * GIB}]}
+        items, _ = advise_models([{'name': 'loaded', 'digest': 'fixture-digest', 'size': 6 * GIB}, {'name': 'other', 'size': 6 * GIB}], runtime)
         self.assertEqual(items[0]['recommendation']['free_gib'], 1)
         self.assertEqual(items[0]['recommendation']['reusable_model_gib'], 6)
         self.assertEqual(items[0]['recommendation']['available_gib'], 7)
@@ -447,14 +449,15 @@ class AdvisorTests(unittest.TestCase):
                 json.dumps([items, profile], allow_nan=False)
         self.assertEqual(recommendation({'size': float('nan')}, 16)['level'], 'unknown')
 
-    def test_hypothetical_comparisons_are_distinct_from_detected_gpu(self):
-        items, _ = advise_models([{'name': 'model', 'size': 3 * GIB}], {'gpus': [{'name': 'GPU observada', 'total': 10240, 'used': 1024}]})
-        self.assertEqual(items[0]['recommendation']['gpu'], 'GPU observada')
+    def test_comparisons_follow_detected_devices_and_measured_free_vram(self):
+        cards = [{'name': 'GPU observada', 'uuid': 'card1', 'total': 10240, 'free': 9216},
+                 {'name': 'GPU observada', 'uuid': 'card2', 'total': 8192, 'free': 1024}]
+        items, _ = advise_models([{'name': 'model', 'size': 3 * GIB}], {'gpus': cards})
         comparisons = items[0]['gpu_recommendations']
-        self.assertTrue(all(value['comparison'] and value['estimated'] for value in comparisons))
-        self.assertEqual({(value['gpu'], value['vram_gib']) for value in comparisons},
-                         {('GTX 1660 Ti', 6), ('RTX 4060 Ti', 8), ('RTX 4060 Ti', 16), ('RTX 5080', 16)})
-        self.assertTrue(all('no es una GPU detectada' in value['detail'] for value in comparisons))
+        self.assertEqual({(item['device_id'], item['available_gib']) for item in comparisons}, {('card1', 9), ('card2', 1)})
+        self.assertTrue(all(item['estimated'] and not item['comparison'] for item in comparisons))
+        self.assertEqual({item['level'] for item in comparisons}, {'recommended', 'ram'})
+
 
 
 if __name__ == '__main__':

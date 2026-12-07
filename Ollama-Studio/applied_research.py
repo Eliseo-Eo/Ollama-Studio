@@ -1,6 +1,8 @@
 """Collect bounded public sources before an agent performs project work."""
 from __future__ import annotations
 
+from studio_preferences import ollama_options
+
 import re
 from urllib.parse import urlsplit
 import uuid
@@ -118,7 +120,7 @@ def apply_single_python(client, workspace, request, emit, stop):
                     {'role': 'user', 'content': content + (f'\nCorrige este error: {error}' if error else '')}]
         context = request['options']['num_ctx']
         payload = {'model': request['model'], 'messages': messages, 'stream': True, 'format': schema,
-                   'options': {'num_ctx': context, 'temperature': 0,
+                   'options': {'num_ctx': context, 'temperature': 0, **ollama_options(request['options']),
                                'num_predict': min(1200, request['options']['num_predict'])}}
         chunks = []
         for item in client.stream_chat(payload, stop):

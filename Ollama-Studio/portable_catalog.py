@@ -7,7 +7,12 @@ not measured benchmarks or guarantees. Installed sizes come from Ollama.
 from __future__ import annotations
 
 import copy
+import hashlib
+import http.client
+import json
 import math
+import re
+import time
 
 VERIFIED_AT = '2026-12-01'
 _QWEN_CODER = 'https://ollama.com/library/qwen2.5-coder/tags'
@@ -128,11 +133,13 @@ def catalogue_for_hardware(gpus=None, installed_names=()):
         item.update(verified_at=VERIFIED_AT, installed=item['tag'] in installed,
                     vram_unit='GiB', context_estimate=4096,
                     recommendation=recommend_model(item, available))
-        item['gpu_recommendations'] = [
-            {'gpu': label, 'vram_gib': memory, **recommend_model(item, memory)}
-            for label, memory in [('GTX 1660 Ti', 6), ('RTX 4060 Ti · 8 GiB', 8),
-                                  ('RTX 4060 Ti · 16 GiB', 16), ('RTX 5080', 16)]
-        ]
+        comparisons = []
+        for card in gpus or []:
+            memory = available_vram([card])
+            if memory is not None:
+                comparisons.append({'gpu': card.get('name'), 'device_id': card.get('uuid') or card.get('id'),
+                                    'free_gib': memory, 'pci_bus': card.get('pci_bus_id'), **recommend_model(item, memory)})
+        item['gpu_recommendations'] = comparisons
         result.append(item)
     return result
 
@@ -161,3 +168,37 @@ def find_model(value):
         if str(value).strip() in (str(item['id']), item['tag']):
             return copy.deepcopy(item)
     return None
+
+
+def lookup_public_model(tag):
+    """Consulta explícita de metadatos en el registro oficial, sin seguir redirecciones."""
+    allowed = r'([a-z0-9][a-z0-9._-]{0,62}):([a-z0-9][a-z0-9._-]{0,79})'
+    if not isinstance(tag, str) or not (match := re.fullmatch(allowed, tag)) or 'cloud' in match[2]:
+        raise ValueError('Usa un nombre público con etiqueta local, por ejemplo smollm2:135m-instruct-q4_0.')
+    name, variant = match.groups()
+    connection = http.client.HTTPSConnection('registry.ollama.ai', timeout=5)
+    try:
+        connection.request('GET', f'/v2/library/{name}/manifests/{variant}', headers={
+            'Accept': 'application/vnd.docker.distribution.manifest.v2+json'})
+        response = connection.getresponse()
+        if response.status != 200:
+            raise ValueError(f'El registro de Ollama respondió HTTP {response.status}.')
+        raw = response.read(131073)
+        if len(raw) > 131072:
+            raise ValueError('El manifiesto publicado supera el límite de consulta.')
+        value = json.loads(raw)
+    except (OSError, http.client.HTTPException) as exc:
+        raise ValueError('No se pudo consultar el catálogo público de Ollama.') from exc
+    finally:
+        connection.close()
+    if not isinstance(value, dict) or value.get('schemaVersion') != 2 or not isinstance(value.get('layers'), list):
+        raise ValueError('El registro no devolvió un manifiesto de modelo compatible.')
+    layers = value['layers']
+    if (not 1 <= len(layers) <= 128 or not all(isinstance(item, dict) and type(item.get('size')) is int
+            and 0 <= item['size'] <= 10**12 and re.fullmatch(r'sha256:[0-9a-f]{64}', str(item.get('digest'))) for item in layers)
+            or not any(item.get('mediaType') == 'application/vnd.ollama.image.model' for item in layers)):
+        raise ValueError('El manifiesto no describe un modelo local descargable.')
+    return {'tag': tag, 'digest': hashlib.sha256(raw).hexdigest(), 'layer_count': len(layers),
+            'layer_bytes': sum({item['digest']: item['size'] for item in layers}.values()),
+            'source': f'https://ollama.com/library/{name}:{variant}', 'checked_at': int(time.time()),
+            'download_available': find_model(tag) is not None}

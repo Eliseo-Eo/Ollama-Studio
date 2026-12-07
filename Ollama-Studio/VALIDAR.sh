@@ -24,6 +24,7 @@ trap 'exit 143' TERM
 printf '%s\n' 'Comprobando sintaxis de iniciadores e interfaz…'
 for script in ./*.sh; do bash -n "$script"; done
 "$STUDIO_DIR/.portable/env/bin/node" --check web/app.js
+"$STUDIO_DIR/.portable/env/bin/node" --check web/compute.js
 "$STUDIO_DIR/.portable/env/bin/node" --check web/setup.js
 printf '%s\n' 'Ejecutando regresiones con archivos temporales y modelos controlados. No se descargan modelos.'
 env -u PYTHONHOME -u PYTHONPATH -u LD_PRELOAD -u LD_LIBRARY_PATH \

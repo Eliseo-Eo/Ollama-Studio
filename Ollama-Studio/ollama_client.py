@@ -15,15 +15,22 @@ class OllamaError(RuntimeError):
 
 
 class OllamaClient:
-    def __init__(self, base_url='http://127.0.0.1:11434'):
+    def __init__(self, base_url='http://127.0.0.1:11434', *, private_target=None):
         url = urlsplit(base_url)
         if url.scheme != 'http' or url.hostname not in {'localhost', '127.0.0.1', '::1'} or url.path not in {'', '/'} or url.query or url.username:
             raise ValueError('Ollama debe ser local: http://127.0.0.1:11434 (se permite cambiar el puerto).')
         self.host, self.port = url.hostname, url.port or 80
         self.base_url = base_url.rstrip('/')
+        self.private_target = private_target
 
     def _connection(self, timeout=30):
-        return http.client.HTTPConnection(self.host, self.port, timeout=timeout)
+        if self.private_target is None:
+            return http.client.HTTPConnection(self.host, self.port, timeout=timeout)
+        try:
+            target = self.private_target()
+        except (OSError, ValueError) as exc:
+            raise OllamaError('El motor privado de Studio no está disponible.') from exc
+        return PrivateConnection(target, self.private_target, timeout)
 
     @staticmethod
     def _error(response):
@@ -35,7 +42,7 @@ class OllamaClient:
         return OllamaError(f'Ollama respondió HTTP {response.status}: {raw}', response.status)
 
     def json(self, path, data=None, *, timeout=30):
-        if path not in {'/api/tags', '/api/show', '/api/ps', '/api/version', '/api/chat'}:
+        if path not in {'/api/tags', '/api/show', '/api/ps', '/api/version', '/api/chat', '/api/generate'}:
             raise ValueError('Ruta de Ollama no permitida.')
         conn = self._connection(timeout=timeout)
         response = None
@@ -125,3 +132,21 @@ class OllamaClient:
                 response.close()
             conn.close()
             watcher.join(timeout=0.3)
+
+
+class PrivateConnection(http.client.HTTPConnection):
+    def __init__(self, target, resolver, timeout):
+        self.target, self.resolver = target, resolver
+        port = urlsplit(target[0]).port
+        super().__init__('127.0.0.1', port, timeout=timeout)
+
+    def connect(self):
+        # An endpoint can be reused by another process between attempts.
+        # Recheck after the TCP handshake and before transmitting application data.
+        super().connect()
+        try:
+            if self.resolver() != self.target:
+                raise OSError('La identidad del motor privado cambió durante la conexión.')
+        except (OSError, ValueError) as exc:
+            self.close()
+            raise OSError('No se confirmó la identidad del motor privado.') from exc

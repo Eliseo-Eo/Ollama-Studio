@@ -9,7 +9,7 @@ from installation_identity import register_staged
 SOURCE = Path(__file__).resolve().parents[1]
 FILES = ('PORTABLE', 'VERSION', 'INSTALAR.sh', 'INICIAR.sh', 'DETENER.sh', 'DESINSTALAR.sh', 'portable_fallback.sh',
          'portable_runtime.py', 'installation_identity.py', 'portable_uninstall.py', 'runtime_setup.py',
-         'release_activation.py', 'local_session.py', 'engine_profile.py', 'private_logs.py')
+         'release_activation.py', 'local_session.py', 'engine_profile.py', 'engine_control.py', 'process_limits.py', 'private_logs.py')
 
 
 def prepared(root, *, runtime=False):

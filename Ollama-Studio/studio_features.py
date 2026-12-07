@@ -124,6 +124,7 @@ class StudioFeatures:
         with self.lock:
             if self.active_job and not self.jobs[self.active_job].done:
                 raise ValueError('Espera a que termine la tarea antes de probar un modelo.')
+            self.compute.guard()
             if self.active_probe:
                 raise ValueError('Ya hay una prueba de modelo en curso.')
             selected = next((m for m in self.client.json('/api/tags').get('models', []) if (m.get('name') or m.get('model')) == name), None)

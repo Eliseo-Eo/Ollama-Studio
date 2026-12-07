@@ -17,6 +17,7 @@ from pathlib import Path
 import platform
 import re
 import secrets
+import select
 import shutil
 import signal
 import socket
@@ -31,8 +32,10 @@ import urllib.request
 from urllib.parse import urlsplit
 
 from runtime_setup import extract_archive, local_api
-from engine_profile import apply_profile, validate_available
+from engine_profile import effective_profile, load_profile, normalize_selection, save_profile
+from engine_control import engine_activity, receive, request, send
 from local_session import local_launch_url
+from process_limits import signal_identity
 from release_activation import active_code, installation_root
 from private_logs import open_log
 
@@ -326,7 +329,7 @@ def child_environment(paths, port, *, ollama=False):
     excluded = {'HTTP_PROXY', 'ALL_PROXY', 'http_proxy', 'all_proxy',
                 'PYTHONPATH', 'PYTHONHOME', 'LD_PRELOAD', 'LD_LIBRARY_PATH', 'BASH_ENV', 'ENV',
                 'SSLKEYLOGFILE', 'PYTHONPYCACHEPREFIX', 'NODE_OPTIONS', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM',
-                'PHPRC', 'PHP_INI_SCAN_DIR'}
+                'PHPRC', 'PHP_INI_SCAN_DIR', 'STUDIO_ENGINE_TOKEN'}
     env = {key: value for key, value in os.environ.items()
            if key not in excluded and not key.startswith(('OLLAMA_', 'CONDA_', 'MAMBA_'))}
     env.update({
@@ -362,7 +365,6 @@ def child_environment(paths, port, *, ollama=False):
         # Filters set by a scheduler are part of Auto. OLLAMA_* unrelated to compute stay private.
         if 'OLLAMA_VULKAN' in os.environ:
             env['OLLAMA_VULKAN'] = os.environ['OLLAMA_VULKAN']
-        apply_profile(env, paths['config'] / 'engine-profile.json')
         for key in ('HTTPS_PROXY', 'https_proxy'):
             proxy = urlsplit(env.get(key, ''))
             if proxy.username or proxy.password:
@@ -578,7 +580,7 @@ def owned_child_records(paths, state):
     return result
 
 
-def owned_process_records(paths, state):
+def owned_process_records(paths, state, *, engine_token=None):
     """Find verified leaders and descendants, even after the leader exited.
 
     Every child gets an unpredictable per-instance environment marker before
@@ -586,7 +588,7 @@ def owned_process_records(paths, state):
     signalling, so neither stale PIDs nor reused process groups are targets.
     Version 3.5 leader records remain readable for a safe upgrade.
     """
-    leaders = owned_child_records(paths, state)
+    leaders = [] if engine_token is not None else owned_child_records(paths, state)
     found = {entry['identity']['pid']: entry for entry in leaders}
     if not isinstance(state, dict) or state.get('app_root') != str(paths['app']):
         return list(found.values())
@@ -595,6 +597,8 @@ def owned_process_records(paths, state):
         return list(found.values())
     expected = {b'STUDIO_INSTANCE_TOKEN=' + token.encode(),
                 b'STUDIO_PORTABLE_ROOT=' + os.fsencode(paths['app'])}
+    if engine_token is not None:
+        expected.add(b'STUDIO_ENGINE_TOKEN=' + engine_token.encode())
     roles = {(entry.get('identity') or {}).get('pid'): entry.get('role')
              for entry in state.get('children', []) if isinstance(entry, dict)}
     for proc in Path('/proc').iterdir():
@@ -603,7 +607,8 @@ def owned_process_records(paths, state):
         try:
             if proc.stat().st_uid != os.getuid():
                 continue
-            environment = set((proc / 'environ').read_bytes().split(b'\0'))
+            with (proc / 'environ').open('rb') as stream:
+                environment = set(stream.read(256 * 1024).split(b'\0'))
             if not expected.issubset(environment):
                 continue
             identity = process_identity(int(proc.name))
@@ -615,20 +620,20 @@ def owned_process_records(paths, state):
     return list(found.values())
 
 
-def terminate_owned_processes(paths, state, *, timeout=10):
+def terminate_owned_processes(paths, state, *, timeout=10, engine_token=None):
     """Close exactly the still-owned processes, including newly found children."""
     deadline = time.monotonic() + timeout
     signalled = set()
     while True:
-        records = owned_process_records(paths, state)
+        records = owned_process_records(paths, state, engine_token=engine_token)
         if not records:
             return
         for entry in records:
             identity = entry['identity']
             key = (identity['pid'], identity['start_ticks'])
             if key not in signalled and identity_matches(identity):
-                with contextlib.suppress(ProcessLookupError):
-                    os.kill(identity['pid'], signal.SIGINT if entry['role'] == 'studio' else signal.SIGTERM)
+                signal_identity(identity['pid'], int(identity['start_ticks']),
+                                signal.SIGINT if entry['role'] == 'studio' else signal.SIGTERM)
                 signalled.add(key)
         if time.monotonic() >= deadline:
             break
@@ -637,19 +642,20 @@ def terminate_owned_processes(paths, state, *, timeout=10):
     # signal a process solely by its numeric group id after a leader has exited.
     deadline = time.monotonic() + 3
     while True:
-        records = owned_process_records(paths, state)
+        records = owned_process_records(paths, state, engine_token=engine_token)
         if not records:
             return
         for entry in records:
             if identity_matches(entry['identity']):
-                with contextlib.suppress(ProcessLookupError):
-                    os.kill(entry['identity']['pid'], signal.SIGKILL)
+                signal_identity(entry['identity']['pid'], int(entry['identity']['start_ticks']), signal.SIGKILL)
         if time.monotonic() >= deadline:
             raise PortableError('Quedan procesos privados sin cerrar. Se conservó el registro; no borres la carpeta hasta ejecutar DETENER.sh correctamente.')
         time.sleep(.05)
 
 
 def verify_owned_ollama(paths, state):
+    if not state:
+        raise PortableError('No hay una instancia privada identificada.')
     value = urlsplit(state.get('ollama_url') or '')
     if value.scheme != 'http' or value.hostname != '127.0.0.1' or not value.port:
         raise PortableError('El servidor privado todavía no tiene una dirección válida.')
@@ -657,6 +663,15 @@ def verify_owned_ollama(paths, state):
                for item in owned_child_records(paths, state)):
         raise PortableError('El proceso Ollama propio ya no está escuchando. No se conectó a un servidor ajeno.')
     return state['ollama_url']
+
+
+def private_engine(paths):
+    state = owned_instance(paths)
+    url = verify_owned_ollama(paths, state)
+    leaders = [item['identity'] for item in owned_child_records(paths, state) if item['role'] == 'ollama']
+    if len(leaders) != 1:
+        raise PortableError('No se identificó un único motor privado.')
+    return url, leaders[0]
 
 
 def stop_instance(paths):
@@ -693,6 +708,8 @@ class Supervisor:
                        'instance_token': secrets.token_hex(32),
                        'started_at': time.time(), 'children': [], 'version': VERSION}
         self.previous_signals = {}
+        self.engine = None
+        self.profile_file = paths['config'] / 'engine-profile.json'
 
     def publish(self):
         atomic_json(self.paths['run'] / 'instance.json', self.record)
@@ -706,13 +723,13 @@ class Supervisor:
         self.publish()
         return self
 
-    def launch(self, args, env, *, role, log=None):
+    def launch(self, args, env, *, role, log=None, pass_fds=()):
         output = log if log is not None else None
         env = {**env, 'STUDIO_INSTANCE_TOKEN': self.record['instance_token'],
                'STUDIO_PORTABLE_ROOT': str(self.paths['app'])}
         child = subprocess.Popen(args, cwd=self.paths['app'], env=env, stdin=subprocess.DEVNULL,
                                  stdout=output, stderr=subprocess.STDOUT if log else None,
-                                 start_new_session=True)
+                                 start_new_session=True, pass_fds=pass_fds)
         self.children.append(child)
         identity = None
         for _ in range(20):
@@ -749,28 +766,136 @@ class Supervisor:
             time.sleep(.1)
         raise PortableError('La interfaz de Studio no confirmó su salud en 30 segundos.')
 
-    def start_ollama(self, requested_port=11435):
+    def start_ollama(self, requested_port=11435, *, selection=None, strict=False):
         port = choose_port(requested_port)
         env = child_environment(self.paths, port, ollama=True)
-        profile = apply_profile(env, self.paths['config'] / 'engine-profile.json')
-        validate_available(profile)
-        self.record['compute_profile'] = profile
+        if selection is None:
+            saved = load_profile(self.profile_file)
+            selection = saved['applied'] or saved['requested']
+        profile = effective_profile(env, selection)
+        token = secrets.token_hex(32)
+        env['STUDIO_ENGINE_TOKEN'] = token
+        self.record['engine_token'] = token
         log_path = self.paths['logs'] / 'ollama.log'
         with open_log(log_path) as output:
-            child = self.launch([str(self.paths['binary']), 'serve'], env, role='ollama', log=output)
+            self.engine = self.launch([str(self.paths['binary']), 'serve'], env, role='ollama', log=output)
+        child = self.engine
         deadline = time.monotonic() + 60
         url = f'http://127.0.0.1:{port}'
-        while time.monotonic() < deadline:
-            if child.poll() is not None:
-                raise PortableError('Ollama privado terminó al iniciar. Revisa ' + str(log_path))
-            if process_listens(child.pid, port) and local_api(url) is not None:
-                self.refresh_child_identity(child)
-                self.record['ollama_url'] = url
-                self.publish()
-                print('Ollama privado listo: ' + url + ' · modelos en ' + str(self.paths['models']), flush=True)
-                return port
-            time.sleep(.2)
-        raise PortableError('Ollama no respondió dentro de 60 segundos. Consulta ' + str(log_path))
+        try:
+            while time.monotonic() < deadline:
+                if child.poll() is not None:
+                    raise PortableError('Ollama privado terminó al iniciar. Consulta el registro de la instalación.')
+                if process_listens(child.pid, port) and local_api(url) is not None:
+                    version = (local_api(url, '/api/version') or {}).get('version')
+                    if strict and version != OLLAMA_VERSION.removeprefix('v'):
+                        raise PortableError('El motor privado respondió con una versión inesperada.')
+                    self.refresh_child_identity(child)
+                    candidate = {**self.record, 'ollama_url': url}
+                    verify_owned_ollama(self.paths, candidate)
+                    self.record.update(ollama_url=url, compute_profile=profile, engine_version=version)
+                    self.publish()
+                    print('Ollama privado listo: ' + url + ' · modelos en ' + str(self.paths['models']), flush=True)
+                    return port
+                time.sleep(.2)
+            raise PortableError('Ollama no respondió dentro de 60 segundos.')
+        except (OSError, ValueError):
+            self.stop_engine()
+            raise
+
+    def stop_engine(self):
+        token = self.record.get('engine_token')
+        if token:
+            self.record.pop('ollama_url', None)
+            self.record.pop('compute_profile', None)
+            self.record.pop('engine_version', None)
+            self.publish()
+            terminate_owned_processes(self.paths, self.record, engine_token=token)
+        if self.engine is not None:
+            self.engine.wait(timeout=3)
+            self.children.remove(self.engine)
+            self.engine = None
+        self.record.pop('engine_token', None)
+        self.record['children'] = [entry for entry in self.record['children'] if entry['role'] != 'ollama']
+        self.publish()
+
+    def boot_engine(self, port):
+        saved = load_profile(self.profile_file)
+        wanted = saved['applied'] if saved['status'] in {'applying', 'recovered', 'failed'} else saved['requested']
+        wanted = wanted or normalize_selection({'mode': 'cpu'})
+        try:
+            port = self.start_ollama(port, selection=wanted, strict=True)
+        except (OSError, ValueError):
+            if wanted['mode'] == 'cpu':
+                raise
+            wanted = normalize_selection({'mode': 'cpu'})
+            port = self.start_ollama(port, selection=wanted, strict=True)
+            saved['error'] = 'El perfil solicitado falló al iniciar. Se recuperó el motor con CPU.'
+        status = 'applied' if saved['requested'] == wanted else 'recovered'
+        save_profile(self.profile_file, {**saved, 'applied': wanted, 'status': status,
+                                         'error': None if status == 'applied' else saved['error']},
+                     atomic_json, effective=self.record['compute_profile'])
+        return port
+
+    def change_engine(self, operation, selection, *, persist, default_port):
+        from installation_identity import read_installation
+
+        read_installation(self.paths['app'])
+        if active_code(self.paths['app']) != self.paths['code'] or not installed_ollama(self.paths):
+            raise PortableError('No se verificó el motor o la generación activa. Usa Reparar componentes.')
+        lock = engine_activity(self.paths['run'], exclusive=True) if persist else contextlib.nullcontext()
+        with lock:
+            saved = load_profile(self.profile_file)
+            old = (self.record.get('compute_profile') or {}).get('selection') or saved['applied']
+            old = old or normalize_selection({'mode': 'cpu'})
+            old_url = self.record.get('ollama_url')
+            port = (urlsplit(old_url).port if old_url else None) or default_port
+            pending = {**saved, 'requested': selection, 'status': 'applying', 'operation': operation, 'error': None}
+            try:
+                effective_profile(child_environment(self.paths, port, ollama=True), selection)
+            except ValueError as exc:
+                if persist:
+                    save_profile(self.profile_file, {**pending, 'status': 'recovered' if old_url else 'failed',
+                                                    'error': str(exc)[:500]}, atomic_json)
+                raise
+            if persist:
+                save_profile(self.profile_file, pending, atomic_json)
+            try:
+                self.stop_engine()
+                port = self.start_ollama(port, selection=selection, strict=True)
+                if persist:
+                    save_profile(self.profile_file, {**pending, 'applied': selection, 'status': 'applied'},
+                                 atomic_json, effective=self.record['compute_profile'])
+                return {'ok': True, 'port': port, 'status': 'applied'}
+            except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                error = str(exc)[:350]
+                try:
+                    self.stop_engine()
+                    self.start_ollama(port, selection=old, strict=True)
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    status, message = 'failed', 'No se recuperó el motor. Selecciona CPU o abre Reparar componentes.'
+                else:
+                    status, message = 'recovered', 'Se recuperó el último perfil funcional.'
+                if persist:
+                    saved_failure = {**pending, 'status': status, 'error': error + ' ' + message}
+                    save_profile(self.profile_file, saved_failure, atomic_json,
+                                 effective=self.record.get('compute_profile'))
+                return {'ok': False, 'status': status, 'error': error + ' ' + message}
+
+    def serve_control(self, channel, port):
+        operation = None
+        try:
+            operation, selection, persist = request(receive(channel))
+            result = self.change_engine(operation, selection, persist=persist, default_port=port)
+        except EOFError:
+            return False
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            result = {'ok': False, 'status': 'rejected', 'error': str(exc)[:500]}
+        try:
+            send(channel, {**result, 'id': operation})
+            return True
+        except OSError:
+            return False
 
     def close(self):
         terminate_owned_processes(self.paths, self.record)
@@ -983,9 +1108,10 @@ def main(argv=None):
         existing = owned_instance(paths)
         if existing:
             if args.models or args.model:
-                url = verify_owned_ollama(paths, existing)
-                choose_models(paths, url, explicit=args.model, force_menu=args.models,
-                              no_model=args.no_model, offline=args.offline)
+                with engine_activity(paths['run'], exclusive=False):
+                    url = private_engine(paths)[0]
+                    choose_models(paths, url, explicit=args.model, force_menu=args.models,
+                                  no_model=args.no_model, offline=args.offline)
                 return 0
             address = existing.get('ui_url')
             if not args.no_open and isinstance(address, str):
@@ -1015,7 +1141,7 @@ def main(argv=None):
                 install_ollama(paths, offline=args.offline, repair=args.repair)
                 if args.install_only:
                     return 0
-                port = supervisor.start_ollama(args.ollama_port)
+                port = supervisor.boot_engine(args.ollama_port)
                 url = f'http://127.0.0.1:{port}'
                 choose_models(paths, url, explicit=args.model, force_menu=args.models,
                               no_model=args.no_model, offline=args.offline)
@@ -1035,17 +1161,25 @@ def main(argv=None):
                     child_args.extend(['--workdir', str(workdir)])
                 if not args.no_open:
                     child_args.append('--open')
-                ui = supervisor.launch(child_args, child_environment(paths, port), role='studio')
-                ui_port = supervisor.wait_for_ui(ui, ui_port)
-                supervisor.record['ui_url'] = f'http://127.0.0.1:{ui_port}'
-                supervisor.publish()
-                print('\nOllama Studio: ' + supervisor.record['ui_url'], flush=True)
-                print('Mantén esta terminal abierta. Ctrl+C o bash DETENER.sh cierra Studio y su Ollama privado.', flush=True)
-                while ui.poll() is None:
-                    if supervisor.children[0].poll() is not None:
-                        raise PortableError('El Ollama privado se detuvo. Consulta .portable/logs/ollama.log.')
-                    time.sleep(.2)
-                return ui.returncode or 0
+                parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+                with parent, child:
+                    child_args.extend(['--compute-fd', str(child.fileno())])
+                    ui = supervisor.launch(child_args, child_environment(paths, port), role='studio',
+                                           pass_fds=(child.fileno(),))
+                    child.close()
+                    ui_port = supervisor.wait_for_ui(ui, ui_port)
+                    supervisor.record['ui_url'] = f'http://127.0.0.1:{ui_port}'
+                    supervisor.publish()
+                    print('\nOllama Studio: ' + supervisor.record['ui_url'], flush=True)
+                    print('Mantén esta terminal abierta. Ctrl+C o bash DETENER.sh cierra Studio y su Ollama privado.', flush=True)
+                    control_open = True
+                    while ui.poll() is None:
+                        if supervisor.engine is not None and supervisor.engine.poll() is not None:
+                            supervisor.stop_engine()
+                        ready, _, _ = select.select([parent] if control_open else [], [], [], .2)
+                        if ready:
+                            control_open = supervisor.serve_control(parent, args.ollama_port)
+                    return ui.returncode or 0
     except AlreadyRunning as exc:
         print(str(exc), file=sys.stderr)
         return 2

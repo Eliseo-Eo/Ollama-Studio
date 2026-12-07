@@ -39,12 +39,16 @@ from desktop_features import DesktopFeatures
 from hardware_monitor import HardwareMonitor
 from studio_history import ConversationIndex
 from generation_metrics import GenerationMetrics
+from compute_activities import ComputeActivities
+from benchmarks import Benchmarks
+from performance_sampling import ResourceWindow
+from engine_control import ComputeChannel
 from research_routing import infer_news_research, is_greeting
 from web_tools import WebTools
 from release_activation import installation_root, release_label
 from portable_features import ModelDownloads, portable_info
 from portable_migration import migrate_portable_state
-from studio_preferences import validate_preferences
+from studio_preferences import advanced_generation, validate_preferences
 from local_session import HEADER, LOGIN_MESSAGE, LOGIN_PATH, REVOKE_PATH, SessionStore, local_origin, read_login_code, request_length
 
 ROOT = Path(__file__).resolve().parent
@@ -144,7 +148,8 @@ class Job:
                     self.first_thinking_ms = elapsed
             if event_type == 'metrics':
                 event = {**event, **self.timing()}
-            self.events.append({**event, 'seq': len(self.events) + 1})
+            self.events.append({**event, 'seq': len(self.events) + 1,
+                                'offset_ms': round((time.monotonic() - self.started_monotonic)*1000, 1)})
             if event.get('type') in {'action', 'done', 'warning', 'status'}:
                 self.persist()
 
@@ -152,6 +157,27 @@ class Job:
         return {'elapsed_seconds': round(time.monotonic() - self.started_monotonic, 2),
                 'first_output_ms': self.first_output_ms, 'first_text_ms': self.first_text_ms,
                 'first_thinking_ms': self.first_thinking_ms}
+
+    def stage_timing(self):
+        active, tool_durations = {}, []
+        for event in self.events:
+            if event.get('type') != 'action' or 'offset_ms' not in event:
+                continue
+            key = event.get('id')
+            if event.get('status') == 'running' and key:
+                active.setdefault(key, event['offset_ms'])
+            elif key in active:
+                tool_durations.append((active.pop(key), event['offset_ms']))
+        phases = [event for event in self.events if event.get('type') == 'status' and 'offset_ms' in event]
+        def duration(phase):
+            return round(sum(b['offset_ms']-a['offset_ms'] for a,b in zip(phases, phases[1:]) if a.get('phase') == phase), 1) if any(row.get('phase') == phase for row in phases) else None
+        elapsed = 0
+        end = 0
+        for start, stop in sorted(tool_durations):
+            elapsed += max(0, stop - max(end, start))
+            end = max(end, stop)
+        return {'tool_observed_ms': round(elapsed, 1) if tool_durations else None,
+                'research_observed_ms': duration('researching'), 'verification_observed_ms': duration('verifying')}
 
     def snapshot(self, after=0):
         with self.lock:
@@ -161,7 +187,7 @@ class Job:
 
 
 class App(DesktopFeatures, StudioFeatures):
-    def __init__(self, state_dir, client, initial_project=None):
+    def __init__(self, state_dir, client, initial_project=None, *, compute_paths=None, compute_channel=None):
         self.state_dir = Path(state_dir).expanduser().resolve()
         self.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.client = client
@@ -179,7 +205,12 @@ class App(DesktopFeatures, StudioFeatures):
         self.runtime_models = []
         self.runtime_lock = threading.Lock()
         self.web_diagnosis_lock = threading.Lock()
-        self.hardware = HardwareMonitor()
+        from portable_runtime import identity_matches
+        self.compute = ComputeActivities(self, compute_paths, compute_channel)
+        self.benchmarks = Benchmarks(self)
+        self.hardware = HardwareMonitor(targets={'studio': INSTALL_ROOT, 'models': INSTALL_ROOT/'.portable/models'},
+                                        ownership=self.compute.ownership if compute_paths else None,
+                                        identity=identity_matches)
         self.conversation_index = ConversationIndex(self.state_dir / 'conversations')
         self.portable = portable_info(INSTALL_ROOT, client.base_url)
         self.downloads = ModelDownloads(self, INSTALL_ROOT)
@@ -333,14 +364,26 @@ class App(DesktopFeatures, StudioFeatures):
             items = self.client.json('/api/tags').get('models', [])
             self.runtime_models = [{**m, 'name': m.get('name') or m.get('model')} for m in items]
             output = []
+            disk = {}
+            if self.compute.paths:
+                from tools.setup_target import model_storage
+                disk = {entry['tag']: entry for entry in model_storage(INSTALL_ROOT)}
             for item in items:
                 name = item.get('name') or item.get('model')
                 cached = self.model_cache.get(name, (0, {}))[1]
                 remote = bool(item.get('remote_host') or item.get('remote_model') or cached.get('remote_host') or cached.get('remote_model') or ':cloud' in (name or '').lower())
-                output.append({**item, 'name': name, 'local': not remote, 'capabilities': cached.get('capabilities', []), 'context_length': self.context_length(cached), 'thinking_levels': self.thinking_levels(cached)})
+                output.append({**item, 'name': name, 'local': not remote, 'capabilities': cached.get('capabilities', []), 'context_length': self.context_length(cached), 'thinking_levels': self.thinking_levels(cached),
+                               'model_info': cached.get('model_info', {}), 'storage': disk.get(name)})
             runtime = self.runtime()
             output, profile = advise_models(output, runtime, self.config.get('defaults', {}).get('num_ctx', 8192))
+            loaded = {(m.get('name') or m.get('model')): m for m in runtime['running']}
+            favorites = self.preferences().get('favoriteModels', [])
             for model in output:
+                current = loaded.get(model['name']) or {}
+                model['loaded'] = bool(current)
+                model['effective_context'] = current.get('context_length')
+                model['vram_bytes'] = current.get('size_vram')
+                model['favorite'] = model['name'] in favorites
                 catalog_entry = find_model(model['name'])
                 if catalog_entry:
                     model['purpose'] = catalog_entry['purpose']
@@ -385,11 +428,13 @@ class App(DesktopFeatures, StudioFeatures):
         context = self.config.get('defaults', {}).get('num_ctx', 8192) if context is None else int(context)
         if not 2048 <= context <= 131072:
             raise ValueError('Contexto fuera de rango.')
+        interval = self.preferences().get('monitor_interval', 3) or 5
         with self.runtime_lock:
-            if time.monotonic() - self.runtime_cache[0] < 2 and self.runtime_cache[1]:
+            if time.monotonic() - self.runtime_cache[0] < interval and self.runtime_cache[1]:
                 value = self.runtime_cache[1]
             else:
-                value = {'running': [], **self.hardware.sample()}
+                sample = self.hardware.sample(interval) if self.compute.paths else self.hardware.sample()
+                value = {'running': [], **self.compute.inventory(sample)}
                 try:
                     value['running'] = self.client.json('/api/ps', timeout=2).get('models', [])
                 except OllamaError as exc:
@@ -510,6 +555,7 @@ class App(DesktopFeatures, StudioFeatures):
                         'mode': old.mode, 'web_enabled': old.web_enabled}
             if self.active_job and not self.jobs[self.active_job].done:
                 raise ValueError('Ya hay una tarea en marcha. Espera a que termine o pulsa Detener.')
+            self.compute.guard()
             if self.active_probe:
                 raise ValueError('Hay una prueba de modelo en curso. Espera a que termine o detenla.')
             prompt = data.get('prompt', '')
@@ -566,6 +612,7 @@ class App(DesktopFeatures, StudioFeatures):
             if data.get('options') is not None and not isinstance(data['options'], dict):
                 raise ValueError('Los ajustes deben ser un objeto JSON.')
             options = {**DEFAULTS, **(data.get('options') or {})}
+            options.update(advanced_generation(options))
             for key, low, high in [('num_ctx', 2048, 131072), ('num_predict', 128, 32768), ('max_steps', 1, 48)]:
                 value = options[key]
                 if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
@@ -653,100 +700,102 @@ class App(DesktopFeatures, StudioFeatures):
                 workspace = None
                 digest = None
                 measured_client = GenerationMetrics(self.client)
-                try:
-                    # Reconfirm installed/local model on server; never trust the browser/model name alone.
-                    tags = self.client.json('/api/tags').get('models', [])
-                    selected = next((m for m in tags if (m.get('name') or m.get('model')) == model), None)
-                    if not selected:
-                        raise ValueError('Ese modelo no está instalado en Ollama. Actualiza la lista de modelos.')
-                    digest = selected.get('digest')
-                    info = self.model_info(model)
-                    if info.get('remote_host') or info.get('remote_model') or selected.get('remote_host') or selected.get('remote_model'):
-                        raise ValueError('Este modelo remite a un servicio remoto. Selecciona un modelo descargado localmente.')
-                    if any(a['kind'] == 'image' for a in attachments) and 'vision' not in info.get('capabilities', []):
-                        # Keep the chosen model in preferences; select a verified vision model for this job only.
-                        for candidate in tags:
-                            alternate = candidate.get('name') or candidate.get('model')
-                            if not alternate or alternate == model or ':cloud' in alternate.lower() or candidate.get('remote_host') or candidate.get('remote_model'):
-                                continue
-                            alternate_info = self.model_info(alternate)
-                            if (not alternate_info.get('remote_host') and not alternate_info.get('remote_model')
-                                    and 'vision' in alternate_info.get('capabilities', [])):
-                                info = alternate_info
-                                request['model'] = alternate
-                                job.model = alternate
-                                digest = candidate.get('digest')
-                                job.emit({'type': 'warning', 'text': f'La imagen se analizará con {alternate}, que declara visión.'})
-                                break
+                tracked = ResourceWindow(self)
+                with tracked:
+                    try:
+                        # Reconfirm installed/local model on server; never trust the browser/model name alone.
+                        tags = self.client.json('/api/tags').get('models', [])
+                        selected = next((m for m in tags if (m.get('name') or m.get('model')) == model), None)
+                        if not selected:
+                            raise ValueError('Ese modelo no está instalado en Ollama. Actualiza la lista de modelos.')
+                        digest = selected.get('digest')
+                        info = self.model_info(model)
+                        if info.get('remote_host') or info.get('remote_model') or selected.get('remote_host') or selected.get('remote_model'):
+                            raise ValueError('Este modelo remite a un servicio remoto. Selecciona un modelo descargado localmente.')
+                        if any(a['kind'] == 'image' for a in attachments) and 'vision' not in info.get('capabilities', []):
+                            # Keep the chosen model in preferences; select a verified vision model for this job only.
+                            for candidate in tags:
+                                alternate = candidate.get('name') or candidate.get('model')
+                                if not alternate or alternate == model or ':cloud' in alternate.lower() or candidate.get('remote_host') or candidate.get('remote_model'):
+                                    continue
+                                alternate_info = self.model_info(alternate)
+                                if (not alternate_info.get('remote_host') and not alternate_info.get('remote_model')
+                                        and 'vision' in alternate_info.get('capabilities', [])):
+                                    info = alternate_info
+                                    request['model'] = alternate
+                                    job.model = alternate
+                                    digest = candidate.get('digest')
+                                    job.emit({'type': 'warning', 'text': f'La imagen se analizará con {alternate}, que declara visión.'})
+                                    break
+                            else:
+                                raise ValueError('Instala o elige un modelo que declare capacidad de visión para analizar imágenes.')
+                        request['project_memory'] = project.get('memory', '')
+                        native_limit = self.context_length(info)
+                        if native_limit and options['num_ctx'] > native_limit:
+                            options['num_ctx'] = native_limit
+                            job.emit({'type': 'warning', 'text': f'Contexto ajustado al máximo declarado por el modelo: {native_limit} tokens.'})
+                        can_write = mode == 'agent' or bool(research and research['export_formats'])
+                        allow_moves = mode == 'agent' and bool(re.match(
+                            r'^[\s¿¡]*(?:por favor[, ]+)?(?:mueve|renombra|traslada)\b', prompt, re.I))
+                        workspace = self.workspace(project['id'], readonly=not can_write,
+                                                   allow_tests=allow_tests and not research, job_id=job_id,
+                                                   attachments=[] if research else list(attachment_map.values()), allow_moves=allow_moves)
+                        initial_reads = []
+                        for path in selected_files:
+                            tool = 'read_document' if Path(path).suffix.lower() in DOCUMENT_FORMATS else 'read_file'
+                            aid = 'source-' + uuid.uuid4().hex[:12]
+                            job.emit({'type': 'action', 'id': aid, 'name': tool, 'path': path, 'status': 'running', 'source': 'selection'})
+                            try:
+                                read = workspace.execute(tool, {'path': path, 'limit': min(14000, source_budget)}, stop=job.stop)
+                            except Exception as exc:
+                                job.emit({'type': 'action', 'id': aid, 'name': tool, 'path': path, 'status': 'error', 'result': {'ok': False, 'message': str(exc)}, 'source': 'selection'})
+                                raise
+                            initial_reads.append({**read, 'tool': tool})
+                            job.emit({'type': 'action', 'id': aid, 'name': tool, 'path': path, 'status': 'success', 'result': read, 'source': 'selection'})
+                        request['initial_reads'] = initial_reads
+                        weather = weather_request(prompt) if mode in {'chat', 'agent'} and not attachments and not selected_files else None
+                        template = build_tables(workspace, prompt, job.emit, job.stop) if mode == 'agent' and not attachments and not selected_files and not public_plan else None
+                        if weather:
+                            result = forecast(weather, web_enabled, job.emit, job.stop)
+                        elif template:
+                            result = template
+                        elif research:
+                            job.emit({'type': 'status', 'phase': 'researching', 'text': 'Investigación con lectura de fuentes y cobertura comprobable…'})
+                            result = run_research(prompt=prompt, config=research, client=measured_client,
+                                                  model=model, options=options, workspace=workspace,
+                                                  webtools=WebTools(request['web'], stop=job.stop),
+                                                  emit=job.emit, stop=job.stop)
                         else:
-                            raise ValueError('Instala o elige un modelo que declare capacidad de visión para analizar imágenes.')
-                    request['project_memory'] = project.get('memory', '')
-                    native_limit = self.context_length(info)
-                    if native_limit and options['num_ctx'] > native_limit:
-                        options['num_ctx'] = native_limit
-                        job.emit({'type': 'warning', 'text': f'Contexto ajustado al máximo declarado por el modelo: {native_limit} tokens.'})
-                    can_write = mode == 'agent' or bool(research and research['export_formats'])
-                    allow_moves = mode == 'agent' and bool(re.match(
-                        r'^[\s¿¡]*(?:por favor[, ]+)?(?:mueve|renombra|traslada)\b', prompt, re.I))
-                    workspace = self.workspace(project['id'], readonly=not can_write,
-                                               allow_tests=allow_tests and not research, job_id=job_id,
-                                               attachments=[] if research else list(attachment_map.values()), allow_moves=allow_moves)
-                    initial_reads = []
-                    for path in selected_files:
-                        tool = 'read_document' if Path(path).suffix.lower() in DOCUMENT_FORMATS else 'read_file'
-                        aid = 'source-' + uuid.uuid4().hex[:12]
-                        job.emit({'type': 'action', 'id': aid, 'name': tool, 'path': path, 'status': 'running', 'source': 'selection'})
-                        try:
-                            read = workspace.execute(tool, {'path': path, 'limit': min(14000, source_budget)}, stop=job.stop)
-                        except Exception as exc:
-                            job.emit({'type': 'action', 'id': aid, 'name': tool, 'path': path, 'status': 'error', 'result': {'ok': False, 'message': str(exc)}, 'source': 'selection'})
-                            raise
-                        initial_reads.append({**read, 'tool': tool})
-                        job.emit({'type': 'action', 'id': aid, 'name': tool, 'path': path, 'status': 'success', 'result': read, 'source': 'selection'})
-                    request['initial_reads'] = initial_reads
-                    weather = weather_request(prompt) if mode in {'chat', 'agent'} and not attachments and not selected_files else None
-                    template = build_tables(workspace, prompt, job.emit, job.stop) if mode == 'agent' and not attachments and not selected_files and not public_plan else None
-                    if weather:
-                        result = forecast(weather, web_enabled, job.emit, job.stop)
-                    elif template:
-                        result = template
-                    elif research:
-                        job.emit({'type': 'status', 'phase': 'researching', 'text': 'Investigación con lectura de fuentes y cobertura comprobable…'})
-                        result = run_research(prompt=prompt, config=research, client=measured_client,
-                                              model=model, options=options, workspace=workspace,
-                                              webtools=WebTools(request['web'], stop=job.stop),
-                                              emit=job.emit, stop=job.stop)
-                    else:
-                        applied = None
-                        if public_plan:
-                            job.emit({'type': 'status', 'phase': 'researching',
-                                      'text': 'Consultando fuentes públicas antes de editar…'})
-                            applied = checkpoint or collect_context(WebTools(request['web'], stop=job.stop),
-                                                                    public_plan, job.emit, job.stop)
-                            job.research_checkpoint = applied
-                            job.persist()
-                            request['applied_research'] = applied
-                            request['web'] = self.web_config(False)
-                            job.emit({'type': 'status', 'phase': 'applying',
-                                      'text': 'Aplicando el contexto al proyecto…' if applied['sources'] else
-                                              'Continuando con el contexto disponible…'})
-                        result = apply_single_python(measured_client, workspace, request, job.emit, job.stop) if applied and not initial_reads else None
-                        if result is None and not web_enabled:
-                            result = review_selected_python(measured_client, request, job.stop)
-                        if result is None:
-                            result = run_agent(client=measured_client, workspace=workspace, request=request,
-                                               history=history, emit=job.emit, stop=job.stop)
-                        if applied:
-                            evidence = result.setdefault('evidence', {})
-                            evidence['sources'] = applied['sources']
-                            evidence['web_actions'] = applied['actions']
-                            if not applied['sources'] and result.get('status') not in {'cancelled', 'error'}:
-                                result['status'] = 'incomplete'
-                                result['text'] = 'No se pudo verificar una fuente pública.\n\n' + result.get('text', '')
-                except InterruptedError:
-                    result = {'text': 'Tarea detenida. Los cambios ya realizados se conservan y aparecen en el registro.', 'status': 'cancelled', 'changes': list(workspace.changes) if workspace else [], 'errors': [], 'metrics': {}}
-                except Exception as exc:
-                    result = {'text': str(exc), 'status': 'error', 'changes': list(workspace.changes) if workspace else [], 'errors': [str(exc)], 'metrics': {}}
+                            applied = None
+                            if public_plan:
+                                job.emit({'type': 'status', 'phase': 'researching',
+                                          'text': 'Consultando fuentes públicas antes de editar…'})
+                                applied = checkpoint or collect_context(WebTools(request['web'], stop=job.stop),
+                                                                        public_plan, job.emit, job.stop)
+                                job.research_checkpoint = applied
+                                job.persist()
+                                request['applied_research'] = applied
+                                request['web'] = self.web_config(False)
+                                job.emit({'type': 'status', 'phase': 'applying',
+                                          'text': 'Aplicando el contexto al proyecto…' if applied['sources'] else
+                                                  'Continuando con el contexto disponible…'})
+                            result = apply_single_python(measured_client, workspace, request, job.emit, job.stop) if applied and not initial_reads else None
+                            if result is None and not web_enabled:
+                                result = review_selected_python(measured_client, request, job.stop)
+                            if result is None:
+                                result = run_agent(client=measured_client, workspace=workspace, request=request,
+                                                   history=history, emit=job.emit, stop=job.stop)
+                            if applied:
+                                evidence = result.setdefault('evidence', {})
+                                evidence['sources'] = applied['sources']
+                                evidence['web_actions'] = applied['actions']
+                                if not applied['sources'] and result.get('status') not in {'cancelled', 'error'}:
+                                    result['status'] = 'incomplete'
+                                    result['text'] = 'No se pudo verificar una fuente pública.\n\n' + result.get('text', '')
+                    except InterruptedError:
+                        result = {'text': 'Tarea detenida. Los cambios ya realizados se conservan y aparecen en el registro.', 'status': 'cancelled', 'changes': list(workspace.changes) if workspace else [], 'errors': [], 'metrics': {}}
+                    except Exception as exc:
+                        result = {'text': str(exc), 'status': 'error', 'changes': list(workspace.changes) if workspace else [], 'errors': [str(exc)], 'metrics': {}}
                 # Filesystem ledger is authoritative even if the model misreports completion.
                 if workspace:
                     result['changes'] = list(workspace.changes)
@@ -754,9 +803,18 @@ class App(DesktopFeatures, StudioFeatures):
                 result.setdefault('evidence', {})['web_enabled'] = web_enabled
                 result['job_id'] = job_id
                 result['created_at'] = time.time()
+                effective_context = None
+                if self.compute.paths is not None and measured_client.calls:
+                    try:
+                        active = self.client.json('/api/ps', timeout=2).get('models', [])
+                        effective_context = next((m.get('context_length') for m in active
+                                                  if m.get('digest') == digest and digest), None)
+                    except (OSError, OllamaError, ValueError):
+                        pass
                 result.setdefault('metrics', {}).update({
-                    **job.timing(), **measured_client.snapshot(), 'model': job.model,
-                    'model_digest': digest, 'context_limit': options['num_ctx']})
+                    **job.timing(), **job.stage_timing(), **measured_client.snapshot(), **tracked.summary(),
+                    'model': job.model, 'model_digest': digest, 'context_limit': options['num_ctx'],
+                    'effective_context': effective_context, 'completion': result.get('status')})
                 action_events = [e for e in job.events if e.get('type') == 'action']
                 finished = {'id': uuid.uuid4().hex, 'role': 'assistant', 'content': result.get('text', ''), 'actions': action_events, 'result': result, 'model': job.model, 'mode': mode, 'job_id': job_id, 'created_at': result['created_at']}
                 with self.lock:
@@ -882,9 +940,9 @@ class Handler(BaseHTTPRequestHandler):
         get = lambda key, default=None: query.get(key, [default])[0]
         app = self.server.app
         try:
-            if path in {'/', '/index.html', '/Ollama-Studio.html', '/styles.css', '/app.js', '/session.js'}:
+            if path in {'/', '/index.html', '/Ollama-Studio.html', '/styles.css', '/app.js', '/session.js', '/compute.js'}:
                 name = 'index.html' if path in {'/', '/index.html', '/Ollama-Studio.html'} else path[1:]
-                typ = {'index.html': 'text/html; charset=utf-8', 'app.js': 'text/javascript; charset=utf-8', 'session.js': 'text/javascript; charset=utf-8', 'styles.css': 'text/css; charset=utf-8'}[name]
+                typ = {'index.html': 'text/html; charset=utf-8', 'app.js': 'text/javascript; charset=utf-8', 'session.js': 'text/javascript; charset=utf-8', 'compute.js': 'text/javascript; charset=utf-8', 'styles.css': 'text/css; charset=utf-8'}[name]
                 return self.send_data((WEB / name).read_bytes(), content_type=typ)
             if path == '/favicon.ico':
                 return self.send_data(b'', 204, 'image/x-icon')
@@ -901,8 +959,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_data(app.downloads.snapshot(match[1]))
             if path == '/api/model':
                 return self.send_data(app.model_info(get('name')))
+            if path == '/api/compute':
+                return self.send_data(app.compute.status())
             if path == '/api/runtime':
                 return self.send_data(app.runtime(get('context')))
+            if path == '/api/benchmarks':
+                return self.send_data({'benchmarks': app.benchmarks.list()})
+            if path == '/api/benchmark':
+                return self.send_data(app.benchmarks.load(get('id')))
+            if path == '/api/benchmark/export':
+                kind = get('format')
+                data, mime = app.benchmarks.export(get('id'), kind)
+                return self.send_data(data, content_type=mime,
+                                      headers={'Content-Disposition': f'attachment; filename="benchmark.{kind}"'})
             if path == '/api/integrations':
                 return self.send_data(app.integrations())
             if path == '/api/project/trash':
@@ -1028,10 +1097,25 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_data({'ok': True}, code=202)
             if path == '/api/preferences':
                 return self.send_data(app.update_preferences(data))
+            if path == '/api/compute':
+                return self.send_data(app.compute.start(data), 202)
+            if path == '/api/benchmarks':
+                return self.send_data(app.benchmarks.start(data), 202)
+            match = re.fullmatch(r'/api/compute/([a-f0-9]{32})/cancel', path)
+            if match:
+                if data:
+                    raise ValueError('Cancelar cómputo no admite parámetros.')
+                return self.send_data(app.compute.cancel(match[1]))
+            if path == '/api/model-catalog/lookup':
+                if set(data) != {'tag'}:
+                    raise ValueError('Indica únicamente la etiqueta que quieres consultar.')
+                return self.send_data(app.downloads.lookup(data['tag']))
             if path == '/api/models/pull':
                 if set(data) != {'model'}:
                     raise ValueError('Indica únicamente el modelo del catálogo.')
-                return self.send_data(app.downloads.start(data['model']), 202)
+                with app.lock:
+                    app.compute.guard()
+                    return self.send_data(app.downloads.start(data['model']), 202)
             match = re.fullmatch(r'/api/model-downloads/([a-f0-9]{32})/cancel', path)
             if match:
                 if data:
@@ -1163,16 +1247,28 @@ def main():
     parser.add_argument('--workdir', help='Carpeta inicial del proyecto (opcional)')
     parser.add_argument('--open', action='store_true', help='Abrir el navegador al iniciar')
     parser.add_argument('--diagnose', action='store_true', help='Mostrar diagnóstico sin modificar proyectos')
+    parser.add_argument('--compute-fd', type=int, help=argparse.SUPPRESS)
     args = parser.parse_args()
     if (INSTALL_ROOT / 'PORTABLE').is_file() and os.environ.get('STUDIO_PORTABLE_ROOT') != str(INSTALL_ROOT) and not args.diagnose:
         parser.error('Esta edición usa su entorno privado. Inicia con bash INICIAR.sh; no ejecutes el servidor Python directamente.')
-    client = OllamaClient(args.ollama)
+    compute_paths = compute_channel = target = None
+    if args.compute_fd is not None and not args.diagnose:
+        from portable_runtime import layout, private_engine
+        compute_paths = layout(INSTALL_ROOT, create=False)
+        if Path(args.data_dir).resolve() != compute_paths['data']:
+            parser.error('El selector requiere los datos de la instalación privada.')
+        compute_channel = ComputeChannel.inherited(args.compute_fd)
+
+        def target():
+            return private_engine(compute_paths)
+
+    client = OllamaClient(args.ollama, private_target=target)
     if args.diagnose:
         diagnose(client, args.data_dir)
         return
     if not 1024 <= args.port <= 65535:
         parser.error('Usa un puerto entre 1024 y 65535.')
-    app = App(args.data_dir, client, args.workdir)
+    app = App(args.data_dir, client, args.workdir, compute_paths=compute_paths, compute_channel=compute_channel)
     server = None
     for candidate in range(args.port, min(args.port + 20, 65536)):
         try:
@@ -1204,6 +1300,7 @@ def main():
         for probe in app.probes.values():
             probe['stop'].set()
         app.downloads.close()
+        app.compute.close()
         server.server_close()
 
 

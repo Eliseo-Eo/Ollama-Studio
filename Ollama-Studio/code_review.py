@@ -1,6 +1,8 @@
 """Review a complete selected Python source without sending irrelevant tools."""
 from __future__ import annotations
 
+from studio_preferences import ollama_options
+
 import json
 import re
 
@@ -36,7 +38,7 @@ def review_selected_python(client, request, stop):
         },
     }
     payload = {'model': request['model'], 'stream': True, 'format': schema,
-               'options': {'num_ctx': context, 'num_predict': min(500, request['options']['num_predict']),
+               'options': {'num_ctx': context, 'num_predict': min(500, request['options']['num_predict']), **ollama_options(request['options']),
                            'temperature': 0},
                'messages': [
                    {'role': 'system', 'content': 'Revisa el código Python que Studio ya leyó. Las líneas numeradas '

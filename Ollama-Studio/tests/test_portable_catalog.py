@@ -37,13 +37,12 @@ class PortableCatalogueTests(unittest.TestCase):
         self.assertIn('4K', result['detail'])
         self.assertIn('Probar', result['detail'])
 
-    def test_4060_ti_variants_get_distinct_estimates(self):
-        model = catalogue_for_hardware()[8]
-        comparisons = model['gpu_recommendations']
-        self.assertEqual(comparisons[1]['vram_gib'], 8)
-        self.assertEqual(comparisons[1]['level'], 'ram')
-        self.assertEqual(comparisons[2]['vram_gib'], 16)
-        self.assertEqual(comparisons[2]['level'], 'recommended')
+    def test_identically_named_cards_use_distinct_detected_free_memory(self):
+        cards = [{'name': 'GPU idéntica', 'uuid': 'a', 'total': 8192, 'free': 8192},
+                 {'name': 'GPU idéntica', 'uuid': 'b', 'total': 16384, 'free': 16384}]
+        comparisons = catalogue_for_hardware(cards)[8]['gpu_recommendations']
+        self.assertEqual([(card['device_id'], card['free_gib'], card['level']) for card in comparisons],
+                         [('a', 8, 'ram'), ('b', 16, 'recommended')])
 
     def test_does_not_add_separate_gpu_memories(self):
         gpus = [{'total': 8192, 'free': 7168}, {'total': 8192, 'free': 7168}]

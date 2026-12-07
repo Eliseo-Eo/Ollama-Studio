@@ -195,6 +195,7 @@ class DesktopFeatures:
         return self.integrations()
 
     def _idle(self):
+        self.compute.guard()
         if self.active_job and not self.jobs[self.active_job].done:
             raise ValueError('Espera a que termine la tarea o pulsa Detener.')
         if self.active_probe:

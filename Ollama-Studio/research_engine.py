@@ -8,6 +8,8 @@ counts and exports remain server-owned. Evidence survives outside model context.
 """
 from __future__ import annotations
 
+from studio_preferences import ollama_options
+
 from collections import Counter
 import copy
 from datetime import date, datetime, time as datetime_time, timedelta, timezone
@@ -424,7 +426,8 @@ def _synthesize(ledger, client, model, options, stop, emit, metrics, model_allow
             return result['note'] + ' Los extractos de todas las fuentes no caben juntos en el contexto.'
         largest['excerpt'] = largest['excerpt'][:max(160, len(largest['excerpt']) - 160)].rstrip()
     payload = {'model': model, 'messages': messages(), 'format': schema, 'stream': True, 'keep_alive': '5m',
-               'options': {'num_ctx': context, 'num_predict': output, 'temperature': temperature}}
+               'options': {'num_ctx': context, 'num_predict': output, 'temperature': temperature, **ollama_options(options)},
+               'keep_alive': options.get('keep_alive_seconds', '5m')}
     if _effective_think(options) is not None:
         payload['think'] = _effective_think(options)
     ledger['effective_model_options']['synthesis'] = {**payload['options'], 'think': payload.get('think', 'model_default')}

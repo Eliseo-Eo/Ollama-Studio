@@ -232,7 +232,7 @@ CATEGORY_DIRS = {
 }
 CLEANABLE = {'cache': 'cache', 'downloads': 'downloads', 'logs': 'logs', 'tmp': 'tmp',
              'trash': 'data/trash', 'conversations': 'data/conversations',
-             'attachments': 'data/attachments', 'backups': 'data/backups'}
+             'attachments': 'data/attachments', 'backups': 'data/backups', 'benchmarks': 'data/benchmarks'}
 
 
 def storage_category(path):
@@ -241,6 +241,8 @@ def storage_category(path):
     if path.parts[0] != '.portable':
         return 'application'
     relative = str(Path(*path.parts[1:]))
+    if relative == 'data/benchmarks' or relative.startswith('data/benchmarks/'):
+        return 'benchmarks'
     if relative.startswith('env-before-'):
         return 'environment_backups'
     if relative.startswith('models/') and '-partial' in path.name:

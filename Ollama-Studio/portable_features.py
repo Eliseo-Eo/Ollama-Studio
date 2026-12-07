@@ -16,7 +16,8 @@ import time
 import uuid
 
 from ollama_client import OllamaError
-from portable_catalog import CATALOG, catalogue_for_hardware, find_model
+from portable_catalog import CATALOG, catalogue_for_hardware, find_model, lookup_public_model
+from model_advisor import active_devices
 
 
 def portable_info(root, client_url=None):
@@ -109,6 +110,7 @@ class ModelDownloads:
         self.lock = threading.RLock()
         self.jobs = {}
         self.active = None
+        self.lookup_cache = {}
 
     @staticmethod
     def public(job):
@@ -128,12 +130,31 @@ class ModelDownloads:
         except (OllamaError, ValueError):
             names = []
         hardware = self.app.hardware.sample()
+        controller = getattr(self.app, 'compute', None)
+        runtime = controller.inventory(hardware) if controller is not None else hardware
         with self.lock:
             active = self.public(self.jobs[self.active]) if self.active else None
-        return {'models': catalogue_for_hardware(hardware.get('gpus'), names),
+            recent = [self.public(job) for job in self.jobs.values() if job.get('status') in {'cancelled','error'}]
+            lookups = list(self.lookup_cache.values())
+        return {'models': catalogue_for_hardware(active_devices(runtime), names), 'incomplete_downloads': recent,
+                'recent_lookups': lookups, 'free_bytes': shutil.disk_usage(self.root).free,
                 'portable': info['enabled'], 'download_enabled': info['download_enabled'],
                 'models_path': info['models_path'], 'active_download': active, 'hardware': hardware,
                 'note': 'El tamaño del catálogo es aproximado. La descarga indica bytes reales por bloque; la VRAM depende del contexto y de otras aplicaciones.'}
+
+    def lookup(self, tag):
+        if not isinstance(tag, str):
+            raise ValueError('Escribe una etiqueta de Ollama.')
+        with self.lock:
+            cached = self.lookup_cache.get(tag)
+            if cached and time.time() - cached['checked_at'] < 60:
+                return cached
+        result = lookup_public_model(tag)
+        with self.lock:
+            self.lookup_cache[tag] = result
+            if len(self.lookup_cache) > 24:
+                self.lookup_cache.pop(next(iter(self.lookup_cache)))
+        return result
 
     def start(self, tag):
         if not portable_info(self.root, self.app.client.base_url)['download_enabled']:
@@ -183,12 +204,20 @@ class ModelDownloads:
         try:
             if current is None:
                 self._update(job, status='downloading')
+                recent = None
                 for progress in stream_pull(self.app.client, job['model'], job['stop']):
                     values = {'message': str(progress.get('status', 'Descargando…'))[:300]}
                     # Progress is per layer, not a fabricated overall percentage.
                     for key in ('completed', 'total'):
                         value = progress.get(key)
                         values[key] = value if type(value) is int and value >= 0 else 0
+                    when = time.monotonic()
+                    digest = progress.get('digest')
+                    if recent and recent[0] == digest and when > recent[2] and values['completed'] >= recent[1]:
+                        values['bytes_per_second'] = round((values['completed'] - recent[1])/(when - recent[2]))
+                    else:
+                        values['bytes_per_second'] = None
+                    recent = (digest, values['completed'], when)
                     self._update(job, **values)
             if job['stop'].is_set():
                 raise InterruptedError('Descarga cancelada.')
@@ -201,13 +230,12 @@ class ModelDownloads:
                 raise OllamaError('El motor reportó un modelo remoto; esta edición solo usa modelos locales.')
             # Completion and cancellation share the lock: a cancellation
             # accepted while tags/show were blocked must not save a default.
-            with self.lock:
+            with self.app.lock, self.lock:
                 if job['stop'].is_set():
                     raise InterruptedError('Descarga cancelada.')
-                with self.app.lock:
-                    if not self.app.config.setdefault('defaults', {}).get('model'):
-                        self.app.config['defaults']['model'] = job['model']
-                        self.app.save_config()
+                if not self.app.config.setdefault('defaults', {}).get('model'):
+                    self.app.config['defaults']['model'] = job['model']
+                    self.app.save_config()
                 self._update(job, status='completed', message='Modelo local listo.', done=True,
                              installed_bytes=installed.get('size'), completed=installed.get('size', 0),
                              total=installed.get('size', 0))

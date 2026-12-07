@@ -12,6 +12,7 @@ import csv
 import io
 import math
 import os
+import platform
 from pathlib import Path
 import re
 import shutil
@@ -20,10 +21,18 @@ import threading
 import time
 
 
+from engine_profile import NVIDIA_UUID
+from linux_telemetry import DiskMonitor, memory_pressure, process_usage
+
 PROC_LIMIT = 2 * 1024 * 1024
 GPU_OUTPUT_LIMIT = 1024 * 1024
 GPU_QUERY = ('index,uuid,name,memory.total,memory.used,memory.free,'
              'utilization.gpu,temperature.gpu,driver_version,pci.bus_id')
+NVIDIA_EXTRAS = ('power.draw', 'clocks.current.graphics', 'clocks.current.memory', 'fan.speed',
+                 'pcie.link.gen.current', 'pcie.link.gen.max', 'pcie.link.width.current',
+                 'pcie.link.width.max', 'compute_cap')
+EXTRA_KEYS = ('watts', 'core_mhz', 'memory_mhz', 'fan_percent', 'pcie_generation',
+              'pcie_max_generation', 'pcie_width', 'pcie_max_width', 'compute_capability')
 SYSFS_LIMIT = 4096
 MAX_GPUS = 64
 VENDORS = {'1002': 'AMD', '8086': 'Intel', '10de': 'NVIDIA'}
@@ -76,7 +85,9 @@ def _memory(text):
             info[match.group(1)] = int(match.group(2)) * 1024
     total = info.get('MemTotal')
     available = info.get('MemAvailable')
-    ram = {'total': total, 'available': available, 'used': None, 'percent': None}
+    ram = {'total': total, 'available': available, 'used': None, 'percent': None, 'free': info.get('MemFree')}
+    if 'Cached' in info and 'SReclaimable' in info and 'Shmem' in info:
+        ram['reclaimable_cache'] = max(0, info['Cached'] + info['SReclaimable'] - info['Shmem'])
     if total is not None and total > 0 and available is not None and 0 <= available <= total:
         ram['used'] = total - available
         ram['percent'] = round(ram['used'] / total * 100, 1)
@@ -147,7 +158,7 @@ def _gpu_rows(text):
         for values in reader:
             if not values or all(not value.strip() for value in values):
                 continue
-            if len(values) not in (9, 10):
+            if len(values) not in (9, 10, 10 + len(NVIDIA_EXTRAS)):
                 bad_rows += 1
                 continue
             fields = [value.strip() for value in values]
@@ -172,8 +183,10 @@ def _gpu_rows(text):
             if _label(driver):
                 gpu['driver'] = _label(driver)
                 gpu['driver_version'] = _label(driver)
-            if len(fields) == 10 and _pci_bus(fields[9]):
+            if len(fields) >= 10 and _pci_bus(fields[9]):
                 gpu['pci_bus_id'] = _pci_bus(fields[9])
+            for key, value in zip(EXTRA_KEYS, fields[10:]):
+                gpu[key] = _number(value, maximum=100 if key == 'fan_percent' else None)
             gpus.append(_telemetry(gpu))
             if len(gpus) >= MAX_GPUS:
                 break
@@ -198,9 +211,16 @@ class HardwareMonitor:
     """
 
     def __init__(self, proc_root='/proc', *, drm_root='/sys/class/drm', cache_seconds=2.0,
-                 run_command=None, locate_command=None, clock=None, monotonic=None):
+                 run_command=None, locate_command=None, clock=None, monotonic=None,
+                 sys_root=None, targets=None, ownership=None, identity=None):
         self.proc_root = Path(proc_root)
         self.drm_root = Path(drm_root)
+        self.sys_root = Path(sys_root or ('/sys' if self.proc_root == Path('/proc') else self.proc_root.parent/'sys'))
+        self.disks = DiskMonitor(self.proc_root, self.sys_root, targets or {})
+        self.ownership, self.identity = ownership, identity
+        self._extended_query = True
+        self._per_cpu = {}
+        self._cpu_metadata = None
         cache = _number(cache_seconds, maximum=60)
         if cache is None:
             raise ValueError('cache_seconds debe estar entre 0 y 60 segundos.')
@@ -236,7 +256,27 @@ class HardwareMonitor:
         except (OSError, ValueError):
             pass
         try:
-            counters, cores = _cpu_counters(self._read('stat'))
+            stat_text = self._read('stat')
+            counters, cores = _cpu_counters(stat_text)
+            result['logical_cores'] = cores or result['cores']
+            next_cpu = {}
+            result['per_cpu'] = []
+            for line in stat_text.splitlines():
+                fields = line.split()
+                if not fields or not re.fullmatch(r'cpu\d+', fields[0]) or len(next_cpu) >= 512:
+                    continue
+                cpu = int(fields[0][3:])
+                try:
+                    series, _ = _cpu_counters(line.replace(fields[0], 'cpu', 1))
+                except ValueError:
+                    continue
+                previous = self._per_cpu.get(cpu)
+                delta = series[0] - previous[0] if previous else 0
+                idle = series[1] - previous[1] if previous else 0
+                percent = round((delta-idle)/delta*100, 1) if delta > 0 and 0 <= idle <= delta else None
+                result['per_cpu'].append({'cpu': cpu, 'percent': percent})
+                next_cpu[cpu] = series
+            self._per_cpu = next_cpu
             if cores:
                 result['cores'] = cores
             if self._previous_cpu is not None:
@@ -248,17 +288,43 @@ class HardwareMonitor:
         except (OSError, ValueError) as exc:
             self._previous_cpu = None
             result['error'] = 'No se pudo leer la CPU desde /proc/stat: ' + str(exc)[:200]
-        if self._cpu_name is None:
+        if self._cpu_metadata is None:
+            metadata, physical = {'architecture': platform.machine()}, set()
             try:
-                for line in self._read('cpuinfo').splitlines():
-                    key, separator, value = line.partition(':')
-                    if separator and key.strip() in {'model name', 'Hardware', 'Processor'} and value.strip():
-                        self._cpu_name = _label(value)
-                        break
+                for stanza in self._read('cpuinfo').split('\n\n')[:512]:
+                    values = {key.strip(): value.strip() for line in stanza.splitlines()
+                              if (parts := line.partition(':'))[1] for key, _, value in [parts]}
+                    if values.get('physical id') is not None and values.get('core id') is not None:
+                        physical.add((values['physical id'], values['core id']))
+                    for field, keys in (('name', ('model name', 'Hardware', 'Processor')),
+                                        ('vendor', ('vendor_id', 'CPU implementer'))):
+                        for key in keys:
+                            if values.get(key) and not metadata.get(field):
+                                metadata[field] = _label(values[key])
             except (OSError, ValueError):
                 pass
-        if self._cpu_name:
-            result['name'] = self._cpu_name
+            self._cpu_metadata = {**metadata, 'physical_cores': len(physical) or None}
+        result.update(self._cpu_metadata)
+        current, maximum = [], []
+        for cpu in self._entries(self.sys_root/'devices/system/cpu', r'cpu\d+', limit=64):
+            frequency = cpu/'cpufreq'
+            reading = _number(self._sys_read(frequency/'scaling_cur_freq'))
+            cap = _number(self._sys_read(frequency/'cpuinfo_max_freq'))
+            if reading is not None:
+                current.append(reading)
+            if cap is not None:
+                maximum.append(cap)
+        result.update(current_mhz=round(sum(current)/len(current)/1000, 1) if current else None,
+                      maximum_mhz=max(maximum)/1000 if maximum else None, temperature=None)
+        for sensor in self._entries(self.sys_root/'class/hwmon', r'hwmon\d+', limit=24):
+            name = self._sys_read(sensor/'name')
+            if name not in {'coretemp', 'k10temp', 'zenpower', 'cpu_thermal', 'x86_pkg_temp'}:
+                continue
+            raw = _number(self._sys_read(sensor/'temp1_input'), minimum=-100000, maximum=200000)
+            if raw is not None:
+                result['temperature'] = raw/1000
+                result['temperature_sensor'] = self._sys_read(sensor/'temp1_label') or name
+                break
         return result
 
     def _nvidia_gpus(self):
@@ -266,10 +332,11 @@ class HardwareMonitor:
             executable = self._locate_command('nvidia-smi')
             if not executable:
                 return [], 'nvidia-smi no está disponible; la aplicación puede seguir funcionando.'
-            completed = self._run_command(
-                [executable, '--query-gpu=' + GPU_QUERY, '--format=csv,noheader,nounits'],
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                encoding='utf-8', errors='replace', timeout=3, check=False)
+            query = GPU_QUERY + ',' + ','.join(NVIDIA_EXTRAS) if self._extended_query else GPU_QUERY
+            completed = self._nvidia_query(executable, '--query-gpu=' + query)
+            if completed.returncode != 0 and self._extended_query and 'field' in (completed.stderr or '').lower():
+                self._extended_query = False
+                completed = self._nvidia_query(executable, '--query-gpu=' + GPU_QUERY)
             if completed.returncode != 0:
                 detail = _label(completed.stderr or '') or 'sin detalle del controlador'
                 return [], 'nvidia-smi no pudo consultar la GPU: ' + detail
@@ -280,6 +347,49 @@ class HardwareMonitor:
             return [], 'La consulta de GPU superó 3 segundos; se intentará de nuevo en la próxima muestra.'
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             return [], 'No se pudo consultar la GPU: ' + (_label(exc) or 'error del sistema')
+
+    def _nvidia_query(self, executable, query):
+        return self._run_command([executable, query, '--format=csv,noheader,nounits'],
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                 encoding='utf-8', errors='replace', timeout=3, check=False)
+
+    def _attribute(self, gpus, ownership):
+        if not self.identity or not ownership:
+            return []
+        records = ownership.get('processes', [])
+        actual = {row['pid']: row for row in process_usage(records, self.identity, self.proc_root)}
+        if not any(gpu.get('source') == 'nvidia-smi' for gpu in gpus):
+            return list(actual.values())
+        engine = {entry['identity']['pid']: entry['identity'] for entry in ownership.get('engine', [])}
+        executable = self._locate_command('nvidia-smi')
+        try:
+            result = self._nvidia_query(executable, '--query-compute-apps=gpu_uuid,pid,used_gpu_memory')
+            if result.returncode or not isinstance(result.stdout, str) or len(result.stdout) > GPU_OUTPUT_LIMIT:
+                return list(actual.values())
+            observed = {}
+            for row in csv.reader(io.StringIO(result.stdout), skipinitialspace=True):
+                if len(row) != 3 or not NVIDIA_UUID.fullmatch(row[0].strip()):
+                    continue
+                card = row[0].strip().lower()
+                pid = _number(row[1])
+                if type(pid) is not int or pid < 1:
+                    continue
+                entries = observed.setdefault(card, {})
+                entries[pid] = _number(row[2])
+            for gpu in gpus:
+                if gpu.get('source') != 'nvidia-smi' or not gpu.get('uuid'):
+                    continue
+                entries = observed.get(gpu['uuid'].lower(), {})
+                owned = [{'pid': pid, 'start_ticks': engine[pid]['start_ticks'], 'vram_mib': used}
+                         for pid, used in entries.items() if pid in engine and self.identity(engine[pid])]
+                gpu['attribution'] = {'source': 'nvidia-smi compute-apps', 'processes': owned,
+                                      'other_compute_processes': sum(pid not in engine for pid in entries),
+                                      'own_vram_mib': sum(row['vram_mib'] for row in owned) if owned and
+                                      all(row['vram_mib'] is not None for row in owned) else None,
+                                      'compute_activity': None}
+        except (OSError, ValueError, csv.Error, subprocess.SubprocessError, TypeError):
+            pass
+        return list(actual.values())
 
     @staticmethod
     def _sys_read(path):
@@ -441,10 +551,11 @@ class HardwareMonitor:
         message = 'No se identificó una GPU mediante nvidia-smi, DRM o PCI; las métricas no están disponibles.'
         return [], message + (' ' + nvidia_error if nvidia_error else '')
 
-    def sample(self):
+    def sample(self, interval=None):
+        cache = self.cache_seconds if interval is None else max(1, min(5, interval))
         with self._lock:
             now = self._monotonic()
-            if self._cached is not None and self._cached_at is not None and 0 <= now - self._cached_at < self.cache_seconds:
+            if self._cached is not None and self._cached_at is not None and 0 <= now - self._cached_at < cache:
                 return copy.deepcopy(self._cached)
             cpu = self._cpu()
             try:
@@ -454,7 +565,33 @@ class HardwareMonitor:
                 ram = {'total': None, 'available': None, 'used': None, 'percent': None, 'error': error}
                 swap = {'total': None, 'used': None, 'error': error}
             gpus, gpu_error = self._gpus()
+            ram['pressure_avg10'] = memory_pressure(self._sys_read(self.proc_root/'pressure/memory') or '')
+            ids = [gpu.get('uuid', '').lower() for gpu in gpus if gpu.get('uuid')]
+            for gpu in gpus:
+                uid = gpu.get('uuid', '')
+                bus = gpu.get('pci_bus_id')
+                gpu['id'] = uid if uid else 'pci:' + bus if bus else 'drm:' + str(gpu.get('drm_card', gpu.get('index', '?')))
+                major = _number(str(gpu.get('driver_version', '')).split('.')[0])
+                capability = gpu.get('compute_capability')
+                cuda = bool(NVIDIA_UUID.fullmatch(uid) and ids.count(uid.lower()) == 1 and gpu.get('source') == 'nvidia-smi'
+                            and (capability is None or capability >= 5) and (major is None or major >= 550)
+                            and (capability is None or capability >= 6.3 or major is None or major >= 570))
+                gpu['backend'] = 'cuda' if cuda else None
+                gpu['selectable'] = cuda
+                if bus:
+                    device = self.sys_root/'bus/pci/devices'/bus
+                    gpu['numa_node'] = _number(self._sys_read(device/'numa_node'))
+                    try:
+                        gpu['pci_topology'] = [part for part in device.resolve().parts if _pci_bus(part)]
+                    except (OSError, RuntimeError):
+                        gpu['pci_topology'] = []
+                    for key, name in (('pcie_width','current_link_width'), ('pcie_max_width','max_link_width')):
+                        if gpu.get(key) is None:
+                            gpu[key] = _number(self._sys_read(device/name), maximum=64)
+            ownership = self.ownership() if self.ownership else None
+            processes = self._attribute(gpus, ownership)
             sample = {'cpu': cpu, 'ram': ram, 'swap': swap, 'gpus': gpus,
+                      'storage': self.disks.sample(now), 'processes': processes,
                       'sampled_at': self._clock(),
                       'sampling': cpu['percent'] is None and self._previous_cpu is not None}
             if gpu_error:
