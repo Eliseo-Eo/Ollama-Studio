@@ -7,6 +7,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 
 from identity_fixture382 import SOURCE, prepared
 from release_activation import BASE, active_code, release_state
@@ -15,20 +16,17 @@ from tools.update_release import apply_package, inspect_package, rollback
 
 
 class Maintenance382Tests(unittest.TestCase):
-    def test_publish_rollback_and_failed_check_preserve_runtime_and_data(self):
+    @patch('tools.update_release.verify_installed_runtime')  # This fixture tests transactions on a synthetic prefix.
+    def test_publish_rollback_and_failed_check_preserve_runtime_and_data(self, _runtime):
         with tempfile.TemporaryDirectory() as tmp:
             lab = Path(tmp)
             root = lab/'installed copy'
-            prepared(root)
+            prepared(root, runtime=True)
             private = root/'.portable'
             private.mkdir(mode=0o700)
             (private/'data').mkdir()
             data = private/'data/receipt.bin'
             data.write_bytes(b'laboratory-only preference')
-            for name in ('portable-environment.txt','requirements-web.txt','bootstrap/SOURCES.json'):
-                destination = root/name
-                destination.parent.mkdir(exist_ok=True)
-                destination.write_bytes((SOURCE/name).read_bytes())
             package = lab/'candidate.zip'
             subprocess.run([sys.executable, "-B", str(SOURCE/"tools/package_release.py"), "--output", str(package)],
                            check=True, stdout=subprocess.DEVNULL)

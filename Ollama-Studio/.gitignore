@@ -36,7 +36,31 @@ Proyectos/
 # Portable application state, model weights and user work
 .portable/
 .instalador-web-*/
+models/
+modelos/
+*.gguf
+*.safetensors
+*.onnx
+*.pt
+*.pth
 *.tar.gz
+*.tar.zst
+*.pid
+*.bak
+*.tmp
+*.swp
+.cache/
+cache/
+node_modules/
+.conda/
+.mamba/
+venv/
+worktrees/
+.worktrees/
+credentials.local.*
+secrets.local.*
+tokens.json
+*.local.json
 
 # Development-only checks and browser/runtime caches
 .qa/

@@ -10,6 +10,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import stat
+import subprocess
 import sys
 import threading
 import uuid
@@ -18,7 +19,9 @@ import zipfile
 if __name__ == '__main__':
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from release_activation import GENERATION, GENERATIONS, STATE, generation_path, release_state
+from release_activation import BASE, GENERATION, GENERATIONS, STATE, generation_path, release_state
+from tools.runtime_compatibility import (MIGRATION, RuntimeMismatch, archive_contract, compare_contracts,
+                                         installed_contract, verify_installed_runtime)
 
 ATTEMPT = 'preparacion.json'
 NEXT_SELECTOR = 'selector-pendiente.json'
@@ -28,7 +31,6 @@ MAX_UNPACKED = 160 * 1024 * 1024
 MANIFEST = 'RELEASE.json'
 REQUIRED = {'VERSION', 'PORTABLE', 'portable_runtime.py', 'ollama_studio.py', 'portable-environment.txt',
             'release_activation.py', 'tools/release_health.py', 'web/index.html', 'INICIAR.sh'}
-RUNTIME_FILES = ('portable-environment.txt', 'requirements-web.txt', 'bootstrap/SOURCES.json')
 EXCLUDED = {'.portable', '.git', '.venv', 'projects', '__pycache__', '.studio-installation.json'}
 
 
@@ -115,11 +117,18 @@ def authorized_archive(path):
     return handle
 
 
-def inspect_package(path):
+def inspect_package(path, root=None):
     with authorized_archive(path) as handle:
         checksum = digest_stream(handle)
         with zipfile.ZipFile(handle) as z:
-            manifest, _, _, size = archive_manifest(z)
+            manifest, found, entries, size = archive_manifest(z)
+            if root is None:
+                archive_contract(z, found, manifest, entries)
+            else:
+                from installation_identity import read_installation
+                identity = read_installation(root)
+                active = generation_path(root, release_state(root)['active'])
+                same_runtime(z, found, active, root=root, identity=identity, metadata=(manifest, entries))
     return {'version': manifest.get('release', manifest['version']), 'sha256': checksum, 'bytes_instalados': size}
 
 
@@ -233,10 +242,22 @@ def recover_pending(root):
         return _recover_locked(root, read_installation(root)['installation_id'])
 
 
-def same_runtime(z, found, active):
-    for name in RUNTIME_FILES:
-        if name not in found or z.read(found[name]) != (active/name).read_bytes():
-            raise ValueError('Este paquete cambia requisitos del entorno. Prepara una instalación separada y conserva tus datos.')
+def same_runtime(z, found, active, *, root=None, identity=None, metadata=None):
+    try:
+        if metadata is None:
+            manifest, _, entries, _ = archive_manifest(z)
+        else:
+            manifest, entries = metadata
+        candidate = archive_contract(z, found, manifest, entries)
+        active_runtime = installed_contract(active)
+        compare_contracts(active_runtime, candidate)
+        if root is not None:
+            # The installed bootstrap keeps using the base prefix even when code is dispatched to a generation.
+            if root != active:
+                compare_contracts(installed_contract(root), candidate)
+            verify_installed_runtime(root, active, identity, active_runtime)
+    except (OSError, ValueError, SyntaxError, KeyError, subprocess.SubprocessError) as exc:
+        raise RuntimeMismatch(f'{exc} {MIGRATION}') from exc
 
 
 def apply_package(root, path, expected, *, verify, report, cancel):
@@ -247,8 +268,8 @@ def apply_package(root, path, expected, *, verify, report, cancel):
     if not isinstance(expected, str) or not re.fullmatch(r'[0-9a-f]{64}', expected):
         raise ValueError('Revisa la huella SHA-256 antes de confirmar la actualización.')
     with FolderLock(layout(root, create=False)):
-        identity = read_installation(root)['installation_id']
-        _recover_locked(root, identity)
+        identity = read_installation(root)
+        _recover_locked(root, identity['installation_id'])
         old = release_state(root)
         active = generation_path(root, old['active'])
         with authorized_archive(path) as handle:
@@ -258,9 +279,14 @@ def apply_package(root, path, expected, *, verify, report, cancel):
                 manifest, found, entries, size = archive_manifest(z)
                 current = tuple(map(int, (active/'VERSION').read_text().strip().split('.')))
                 candidate = tuple(map(int, manifest['version'].split('.')))
-                if candidate < current:
+                candidate_channel = re.search(r' RC(\d+)$', manifest.get('release', ''))
+                active_channel = re.fullmatch(r'RC(\d+)', (active/'RELEASE_CHANNEL.txt').read_text().strip()) if (
+                    active/'RELEASE_CHANNEL.txt').is_file() else None
+                older_candidate = (candidate == current and active_channel and candidate_channel
+                                   and int(candidate_channel[1]) < int(active_channel[1]))
+                if candidate < current or older_candidate:
                     raise ValueError('Para volver a la versión anterior usa Revertir actualización.')
-                same_runtime(z, found, active)
+                same_runtime(z, found, active, root=root, identity=identity, metadata=(manifest, entries))
                 disk = os.statvfs(root)
                 if disk.f_bavail * disk.f_frsize < size + 64 * 1024 * 1024:
                     raise ValueError('No hay suficiente espacio para preparar y verificar una generación.')
@@ -274,7 +300,7 @@ def apply_package(root, path, expected, *, verify, report, cancel):
                 try:
                     sync_directory(parent)
                     write_private_json(update_directory(root) / ATTEMPT, {
-                        'schema': 1, 'installation_id': identity, 'generation': generation,
+                        'schema': 1, 'installation_id': identity['installation_id'], 'generation': generation,
                         'revision': old['revision'], 'active': old['active'],
                         'directory': list(identity_tuple(stage.stat())),
                     })
@@ -312,7 +338,7 @@ def apply_package(root, path, expected, *, verify, report, cancel):
                     return publish(root, old, generation, expected)
                 finally:
                     # A subsequent command replays the same decision after an abrupt exit.
-                    _recover_locked(root, identity)
+                    _recover_locked(root, identity['installation_id'])
 
 
 def rollback(root, *, verify, report, cancel):
@@ -321,8 +347,8 @@ def rollback(root, *, verify, report, cancel):
     root = Path(root)
     read_installation(root)
     with FolderLock(layout(root, create=False)):
-        identity = read_installation(root)['installation_id']
-        _recover_locked(root, identity)
+        identity = read_installation(root)
+        _recover_locked(root, identity['installation_id'])
         old = release_state(root)
         previous = old['previous']
         if previous is None:
@@ -333,6 +359,13 @@ def rollback(root, *, verify, report, cancel):
         with directory(previous_code) as fd:
             previous_manifest, _ = _read_document(fd, MANIFEST)
         _verify_distribution(previous_code, previous_manifest)
+        try:
+            target_runtime = installed_contract(previous_code)
+            if previous != BASE:
+                compare_contracts(installed_contract(root), target_runtime)
+            verify_installed_runtime(root, previous_code, identity, target_runtime)
+        except (OSError, ValueError, SyntaxError, KeyError, subprocess.SubprocessError) as exc:
+            raise RuntimeMismatch(f'{exc} {MIGRATION}') from exc
         verify(previous_code, root)
         if cancel.is_set():
             raise InterruptedError('La reversión se canceló antes de publicar.')

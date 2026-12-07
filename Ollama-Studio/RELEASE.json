@@ -7,8 +7,8 @@
   "files": [
     {
       "path": ".gitignore",
-      "bytes": 548,
-      "sha256": "2889ae9392c692c8f0c31b937c1679d9aa89cec806aedbd8104338abb9b22435",
+      "bytes": 773,
+      "sha256": "9b2c1beba65a6e6b4efc807797bc09d7ad297bf9ff9c0421126843b202290ab3",
       "mode": "0o644"
     },
     {
@@ -25,8 +25,8 @@
     },
     {
       "path": "CHANGELOG.md",
-      "bytes": 8216,
-      "sha256": "60aa898203a6024539305e0b38fdc8f32869acbe3771b3a8e66e26e641ba7629",
+      "bytes": 8594,
+      "sha256": "eaf5c15c31e649c7216fffa8a4847635c40cdd553a64f59392fb3906efdc961c",
       "mode": "0o644"
     },
     {
@@ -67,8 +67,8 @@
     },
     {
       "path": "GITHUB.md",
-      "bytes": 4705,
-      "sha256": "2137114681489c986bea7d9fa013b3bf1b64fc610ce1bf6c1d7d1906e93f1deb",
+      "bytes": 1399,
+      "sha256": "27dea92d71458cea650a3e4f7937e88d7af3d85ad21e46e60d849c31f42717aa",
       "mode": "0o644"
     },
     {
@@ -85,8 +85,8 @@
     },
     {
       "path": "INSTALACION.md",
-      "bytes": 6440,
-      "sha256": "8b98619a64f3ddaf193375702c801d1d59d806e4db508369aa29c14a969aa66e",
+      "bytes": 6451,
+      "sha256": "7c31772f68292eaec1049f98d059a9d36ce8869e90a304a20114ced2cc675ba8",
       "mode": "0o644"
     },
     {
@@ -127,14 +127,14 @@
     },
     {
       "path": "README.md",
-      "bytes": 12369,
-      "sha256": "9427579f7173286cf4500978b491c27039e7fa88f1a2a869a97948f1c645e8a1",
+      "bytes": 12012,
+      "sha256": "ba1a5aacc3c4a7de402852ffeef4f2bc8dbc98762bf5262f6adcf1c1d7d0161d",
       "mode": "0o644"
     },
     {
       "path": "RELEASE_CHANNEL.txt",
       "bytes": 4,
-      "sha256": "3c31fea77295626e612481dc0fbcef330c230583aa6f899e794676c882641082",
+      "sha256": "838ff85c9366364e79835590cb6c4ec823ed99bc52c7329deafd1f10be8b3e8b",
       "mode": "0o644"
     },
     {
@@ -402,12 +402,6 @@
       "mode": "0o644"
     },
     {
-      "path": ".github/workflows/checks.yml",
-      "bytes": 1279,
-      "sha256": "ae35c2ddf82e939510b7b187a58dd5e93778a17d9f5bbcf4fe97e91f83d227d7",
-      "mode": "0o644"
-    },
-    {
       "path": "bootstrap/LICENSE-mamba.txt",
       "bytes": 1483,
       "sha256": "41fd98a468e39d319911bd94f4e65d6ad6a7ea66559dd5aa4112f138ff9b629a",
@@ -510,6 +504,12 @@
       "mode": "0o644"
     },
     {
+      "path": "docs/ACTUALIZACION_RC3.md",
+      "bytes": 1822,
+      "sha256": "77051dfb2f9df2402f9ebfb124df39ea8ac4d70ad812218ac4188a699b344d06",
+      "mode": "0o644"
+    },
+    {
       "path": "docs/ARQUITECTURA.md",
       "bytes": 4314,
       "sha256": "30057b5b0aaeecedfaf662aee08da2a07d7416152b698c408f2cdc3888efa178",
@@ -541,8 +541,8 @@
     },
     {
       "path": "tests/identity_fixture382.py",
-      "bytes": 1389,
-      "sha256": "9bd0eda5e9d7823eb28fea21a533ac3b17b3f7b7e1de010cc1ba1e4901318fe3",
+      "bytes": 1632,
+      "sha256": "443f6a1e5ed295635b564d298c4ba56804cbcde9b61dde37422b91bcbd81c6b1",
       "mode": "0o644"
     },
     {
@@ -757,8 +757,8 @@
     },
     {
       "path": "tests/test_release_maintenance382.py",
-      "bytes": 4751,
-      "sha256": "9db51056acd6ea7e0e9185e65459b59489f6428ef44bc21d7f11b7f149bca046",
+      "bytes": 4659,
+      "sha256": "f0b29f0149d6f91964a76ccf353c0bec6a19336a3fd4c9606bcd3df5f8f56971",
       "mode": "0o644"
     },
     {
@@ -783,6 +783,12 @@
       "path": "tests/test_research_http.py",
       "bytes": 10208,
       "sha256": "941dbeb869e3001f81d118c7ecfeb5361842334edbf382966e2e015210ddae56",
+      "mode": "0o644"
+    },
+    {
+      "path": "tests/test_runtime_compat382rc3.py",
+      "bytes": 8792,
+      "sha256": "ec86a7faa49879ccfa3e3d09f744a36ba290c11a3021f6a75c56dfb08aa1ce57",
       "mode": "0o644"
     },
     {
@@ -823,8 +829,8 @@
     },
     {
       "path": "tests/test_update_recovery382rc2.py",
-      "bytes": 3309,
-      "sha256": "e6331261aceba33a3b9bb5ab7776eef84072a0dd2910f1339b321ff2db614648",
+      "bytes": 3180,
+      "sha256": "1eacd5b1f742e7adacda637298ca643cd4cbf959e9cac4734e2e6b47544707d2",
       "mode": "0o644"
     },
     {
@@ -870,6 +876,12 @@
       "mode": "0o644"
     },
     {
+      "path": "tools/runtime_compatibility.py",
+      "bytes": 9750,
+      "sha256": "5fa80734fdebf0440eb3e838b2b8d34c9225b1b4f03324482286a1206aefbf0b",
+      "mode": "0o644"
+    },
+    {
       "path": "tools/setup_cli.py",
       "bytes": 1922,
       "sha256": "47fe421e554f0d7405cf60648b1984e529f0af8e07d5e3a1dec2c75c52c712c5",
@@ -877,8 +889,8 @@
     },
     {
       "path": "tools/setup_server.py",
-      "bytes": 29016,
-      "sha256": "20fab1ef7c61edf0535e925180c672e971ed484aae28a24a115eeb0a2c4aa388",
+      "bytes": 29676,
+      "sha256": "772d9a4a24ddaf08c6cc1e18ae9adc3dd5c93af956b50fdb9991c95b29923f8a",
       "mode": "0o644"
     },
     {
@@ -895,14 +907,14 @@
     },
     {
       "path": "tools/update_release.py",
-      "bytes": 17420,
-      "sha256": "6b23351feaf7bc8d1b07174716f1c3892cf373265f4e2276530205e342090b9e",
+      "bytes": 19578,
+      "sha256": "11b918125cd4179f02dc4305b4f697d66a3c2ea9fc5771ef282edde9d84da480",
       "mode": "0o644"
     },
     {
       "path": "tools/verify_dependencies.py",
-      "bytes": 2339,
-      "sha256": "39d8f2c7483d1d6b8676c5ccf9d088aec60f21eb00b39f182b34f1aa055c6b9f",
+      "bytes": 6231,
+      "sha256": "910f99be772dd158a1712c12f477cc5a07c4fe29f273de98bcf3c780cfb2ab6e",
       "mode": "0o644"
     },
     {
@@ -985,8 +997,8 @@
     },
     {
       "path": "web/setup.js",
-      "bytes": 19254,
-      "sha256": "51d7fb5c7118c1a197570d3217b0f3ee77c249ad07f6b851095acca4075746ea",
+      "bytes": 19489,
+      "sha256": "edc03e7dada54bdc66a548fdc9115172a904e4abdc5b559aed75acae501aee35",
       "mode": "0o644"
     },
     {
@@ -996,5 +1008,5 @@
       "mode": "0o644"
     }
   ],
-  "release": "3.8.2 RC2"
+  "release": "3.8.2 RC3"
 }

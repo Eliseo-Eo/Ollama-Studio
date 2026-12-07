@@ -26,12 +26,8 @@ class UpdateRecoveryTests(unittest.TestCase):
         lab = tempfile.TemporaryDirectory()
         self.addCleanup(lab.cleanup)
         self.root = Path(lab.name)/'Studio ensayo'
-        prepared(self.root)
+        prepared(self.root, runtime=True)
         (self.root/'.portable').mkdir(mode=0o700)
-        for name in ('portable-environment.txt', 'requirements-web.txt', 'bootstrap/SOURCES.json'):
-            target = self.root/name
-            target.parent.mkdir(exist_ok=True)
-            target.write_bytes((SOURCE/name).read_bytes())
 
     def child(self, boundary):
         code = r"""
@@ -39,6 +35,7 @@ import json, os, sys, threading
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 from tools import update_release as m
+m.verify_installed_runtime = lambda *_: None  # Test abrupt exits without a physical Conda prefix.
 root, checkpoint = Path(sys.argv[2]), sys.argv[5]
 if checkpoint == 'recover':
     print(json.dumps(m.recover_pending(root)))

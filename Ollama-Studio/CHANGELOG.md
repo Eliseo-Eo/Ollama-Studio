@@ -1,5 +1,10 @@
 # Cambios
 
+## 3.8.2 RC3 · Compatibilidad del entorno durante el mantenimiento
+
+- La revisión del ZIP, la actualización y la reversión contrastan los candados de Conda y PyPI, las referencias del motor y el entorno privado registrado.
+- Un cambio incompatible indica cómo migrar a una instalación separada mediante respaldo. La vista previa gráfica se vincula al destino examinado.
+
 ## 3.8.2 · Base, seguridad y mantenimiento portable (candidata)
 
 - Identidad por instalación ligada al directorio. Confirmación de eliminación de uso único, protección de la distribución y cierre del asistente tras el recibo.

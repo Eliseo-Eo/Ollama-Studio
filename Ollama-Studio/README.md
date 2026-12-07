@@ -136,14 +136,11 @@ Detén Studio antes de ejecutar `bash VALIDAR.sh`; el validador necesita usar la
 
 No uses `sudo` para iniciar o instalar Studio. La instalación privada no modifica los paquetes del sistema.
 
-## Actualizar desde 3.5
+## Actualización y migración
 
-1. Detén la versión anterior y conserva una copia de los trabajos importantes.
-2. Extrae esta versión en una carpeta llamada **Ollama-Studio**.
-3. Con ambas copias detenidas, puedes trasladar las carpetas `.portable` y `projects` de la versión anterior a la nueva. No mezcles dos carpetas de modelos/datos existentes: elige la copia que quieres conservar.
-4. Ejecuta `bash INICIAR.sh`. El instalador comprueba la ruta y la lista de dependencias, prepara de nuevo el entorno cuando hace falta y conserva los modelos y los datos. El motor incompatible o incompleto se respalda antes de repararse.
+Detén Studio y exporta un respaldo desde Mantenimiento. Para actualizar una RC2 registrada, abre el asistente de la distribución RC3, selecciona la raíz instalada y revisa el ZIP. Si el destino usa un contrato de dependencias distinto, prepara una instalación en otra carpeta y restaura los datos desde el respaldo. Para una copia 3.8.1 preparada, usa el recorrido de migración de [Instalación privada](INSTALACION.md).
 
-También puedes actualizar los archivos del programa en su misma ubicación, después de detenerlo. El ZIP no contiene modelos ni datos personales, por lo que no reemplaza `.portable` ni tus proyectos. Si cambias de arquitectura de CPU, prepara de nuevo el entorno en el equipo destino; no reutilices sus binarios de la otra arquitectura.
+La guía de [actualización RC3](docs/ACTUALIZACION_RC3.md) explica el cotejo de la huella, la reversión y la verificación Ed25519 independiente.
 
 ## Límites claros
 

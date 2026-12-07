@@ -12,13 +12,18 @@ FILES = ('PORTABLE', 'VERSION', 'INSTALAR.sh', 'INICIAR.sh', 'DETENER.sh', 'DESI
          'release_activation.py', 'local_session.py', 'engine_profile.py', 'private_logs.py')
 
 
-def prepared(root):
+def prepared(root, *, runtime=False):
     staged = root.parent / (root.name + ' preparando')
     staged.mkdir(mode=0o700)
     files = []
-    for name in FILES:
+    names = FILES
+    if runtime:
+        from tools.runtime_compatibility import LOCK_FILES, RUNTIME_FILES
+        names = (*FILES, *RUNTIME_FILES, *sorted(LOCK_FILES))
+    for name in names:
         source = SOURCE / name
         file = staged / name
+        file.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, file)
         file.chmod(0o755 if source.stat().st_mode & 0o111 else 0o644)
         data = file.read_bytes()

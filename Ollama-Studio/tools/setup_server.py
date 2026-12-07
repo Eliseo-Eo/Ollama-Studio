@@ -365,7 +365,8 @@ class Handler(BaseHTTPRequestHandler):
             self.server.request_cancel()
             return self.send(202, self.server.snapshot())
         if self.path == '/api/update-plan':
-            return self.send(200, inspect_package(data.get('package')))
+            root = destination(self.server.root, data['folder']) if 'folder' in data else None
+            return self.send(200, inspect_package(data.get('package'), root=root))
         if self.path == '/api/close' and data == {}:
             with self.server.lock:
                 if self.server.state['status'] == 'running':
@@ -487,7 +488,16 @@ def main():
     if os.geteuid() == 0:
         raise SystemExit('Abre el instalador con tu usuario normal.')
     root = installation_root(ROOT)
-    if root != ROOT and (classify(root) not in {'dedicated','adopted'} or active_code(root) != ROOT):
+    dedicated = classify(root) in {'dedicated', 'adopted'}
+    selected = active_code(root) if dedicated else root
+    if dedicated and ROOT == root and selected != ROOT:
+        # The wrapper preserves the private temporary directory across this exec.
+        from installation_identity import _read_document, _verify_distribution, directory
+        with directory(selected) as fd:
+            manifest, _ = _read_document(fd, 'RELEASE.json')
+        _verify_distribution(selected, manifest)
+        os.execv(sys.executable, [sys.executable, '-I', '-B', str(selected/'tools/setup_server.py')])
+    if root != ROOT and (not dedicated or selected != ROOT):
         raise SystemExit('Abre Mantenimiento desde la generación activa de Studio.')
     def interrupt(_signal, _frame):
         raise KeyboardInterrupt()

@@ -270,7 +270,7 @@ node('rollback').onclick = () => {
 };
 function syncUpdateButton(running=false) {
   const digest=node('trustedUpdateHash').value.trim().toLowerCase();
-  node('applyUpdate').disabled=running || !updatePlan || digest !== updatePlan.sha256;
+  node('applyUpdate').disabled=running || !updatePlan || folder() !== updatePlan.targetFolder || digest !== updatePlan.sha256;
 }
 node('trustedUpdateHash').oninput=()=>syncUpdateButton();
 node('packagePath').oninput = () => {
@@ -280,17 +280,20 @@ node('packagePath').oninput = () => {
 };
 node('previewUpdate').onclick = async () => {
   const packagePath = node('packagePath').value.trim();
+  const targetFolder = folder();
+  updatePlan = null;
+  node('applyUpdate').hidden = true;
   try {
-    const info = await api('/api/update-plan', {package:packagePath});
-    if (node('packagePath').value.trim() !== packagePath) return;
-    updatePlan = {...info, package:packagePath};
+    const info = await api('/api/update-plan', {package:packagePath, folder:targetFolder});
+    if (node('packagePath').value.trim() !== packagePath || folder() !== targetFolder) return;
+    updatePlan = {...info, package:packagePath, targetFolder};
     node('updateDetails').textContent = `Versión ${info.version} · ${gb(info.bytes_instalados)} de archivos · SHA-256 ${info.sha256}. Comprueba la huella de la publicación antes de continuar.`;
     node('applyUpdate').hidden = false;
     syncUpdateButton();
   } catch(error) { node('updateDetails').textContent=error.message; }
 };
 node('applyUpdate').onclick = () => {
-  if (!updatePlan || node('applyUpdate').disabled) return;
+  if (!updatePlan || folder() !== updatePlan.targetFolder || node('applyUpdate').disabled) return;
   const {package:packagePath, sha256} = updatePlan;
   node('applyUpdate').hidden = true;
   updatePlan = null;
