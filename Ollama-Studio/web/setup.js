@@ -8,6 +8,7 @@ let started = null;
 let lastProgress = null;
 let lastProgressAt = null;
 let inventoryRequest = 0;
+let updateReview = 0;
 let updatePlan = null;
 let lastResult = null;
 
@@ -150,8 +151,11 @@ async function refreshInventory(){
     if(request !== inventoryRequest) return;
     selection=info;
     const labels={base:'Entorno base',engine:'Motor Ollama',ocr:'OCR',developer_tools:'Desarrollo'};
-    node('inventoryText').textContent=selection.target+' · '+Object.entries(selection.components)
-      .map(([key,installed])=>labels[key]+': '+(installed?'instalado':'pendiente')).join(' · ');
+    node('inventoryText').textContent=[
+      selection.target,
+      selection.release ? `Versión instalada ${selection.release}` : '',
+      ...Object.entries(selection.components).map(([key,installed])=>labels[key]+': '+(installed?'instalado':'pendiente'))
+    ].filter(Boolean).join(' · ');
     node('version').textContent = selection.release_version || '';
     const maintained = ['dedicated','adopted'].includes(selection.identity_kind);
     node('maintenance').hidden = !maintained;
@@ -219,7 +223,13 @@ async function browse(path=''){
 
 node('browse').onclick=()=>browse(folder());
 node('folderUp').onclick=()=>browse(directory.parent);
-node('folderUse').onclick=()=>{node('destination').value=directory.path;node('directoryPicker').hidden=true;refreshInventory();};
+node('folderUse').onclick=()=>{
+  node('destination').value=directory.path;
+  node('directoryPicker').hidden=true;
+  clearUpdateReview();
+  refreshInventory();
+};
+node('destination').oninput=clearUpdateReview;
 node('destination').onchange=refreshInventory;
 node('profile').onchange=()=>{
   const profile=node('profile').value;
@@ -272,25 +282,30 @@ function syncUpdateButton(running=false) {
   const digest=node('trustedUpdateHash').value.trim().toLowerCase();
   node('applyUpdate').disabled=running || !updatePlan || folder() !== updatePlan.targetFolder || digest !== updatePlan.sha256;
 }
-node('trustedUpdateHash').oninput=()=>syncUpdateButton();
-node('packagePath').oninput = () => {
+function clearUpdateReview() {
+  updateReview += 1;
   updatePlan = null;
   node('updateDetails').textContent = '';
   node('applyUpdate').hidden = true;
-};
+  syncUpdateButton();
+}
+node('trustedUpdateHash').oninput=()=>syncUpdateButton();
+node('packagePath').oninput=clearUpdateReview;
 node('previewUpdate').onclick = async () => {
   const packagePath = node('packagePath').value.trim();
   const targetFolder = folder();
-  updatePlan = null;
-  node('applyUpdate').hidden = true;
+  clearUpdateReview();
+  const request = updateReview;
   try {
     const info = await api('/api/update-plan', {package:packagePath, folder:targetFolder});
-    if (node('packagePath').value.trim() !== packagePath || folder() !== targetFolder) return;
+    if (request !== updateReview || node('packagePath').value.trim() !== packagePath || folder() !== targetFolder) return;
     updatePlan = {...info, package:packagePath, targetFolder};
     node('updateDetails').textContent = `Versión ${info.version} · ${gb(info.bytes_instalados)} de archivos · SHA-256 ${info.sha256}. Comprueba la huella de la publicación antes de continuar.`;
     node('applyUpdate').hidden = false;
     syncUpdateButton();
-  } catch(error) { node('updateDetails').textContent=error.message; }
+  } catch(error) {
+    if (request === updateReview) node('updateDetails').textContent=error.message;
+  }
 };
 node('applyUpdate').onclick = () => {
   if (!updatePlan || folder() !== updatePlan.targetFolder || node('applyUpdate').disabled) return;
